@@ -43,6 +43,8 @@ int recomps_slowmo_align(Ctx *c);
 int recomps_movie_fix_on(void);
 void recomps_movie_timeout_step(Ctx *c);
 unsigned recomps_uw_width(void);
+unsigned recomps_uw_height(void);
+void recomps_vert_plus_fov(Ctx *c, int frustum);
 void recomps_ach_tick(Ctx *c);
 void recomps_ach_live_eval(Ctx *c);
 void recomps_rebind_pad(Ctx *c);
@@ -701,7 +703,13 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         .chain(UW_BUFFERS_LABS.iter().copied())
         .chain(UW_HALF_LABS.iter().copied())
         .chain(UW_QUARTER_LABS.iter().copied())
+        .chain(std::iter::once(UW_HEIGHT_LAB))
+        .chain(UW_HBUFFERS_LABS.iter().copied())
+        .chain(UW_HHALF_LABS.iter().copied())
+        .chain(UW_HQUARTER_LABS.iter().copied())
         .chain(std::iter::once(UW_CENTRE_LAB))
+        .chain(std::iter::once(UW_FOV_PERSP_LAB))
+        .chain(std::iter::once(UW_FOV_FRUST_LAB))
         .collect();
 
     let mut nrl = 0usize;
@@ -957,12 +965,18 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         nsmooth += 1;
     }
 
-    // ---- 4. Wide screens (21:9 / 32:9) ----
+    // ---- 4. Non-16:9 screens (Hor+ 21:9 / 32:9 and Vert+ 16:10 / 4:3) ----
     let uw_labels: Vec<&str> = std::iter::once(UW_WIDTH_LAB)
         .chain(UW_BUFFERS_LABS.iter().copied())
         .chain(UW_HALF_LABS.iter().copied())
         .chain(UW_QUARTER_LABS.iter().copied())
+        .chain(std::iter::once(UW_HEIGHT_LAB))
+        .chain(UW_HBUFFERS_LABS.iter().copied())
+        .chain(UW_HHALF_LABS.iter().copied())
+        .chain(UW_HQUARTER_LABS.iter().copied())
         .chain(std::iter::once(UW_CENTRE_LAB))
+        .chain(std::iter::once(UW_FOV_PERSP_LAB))
+        .chain(std::iter::once(UW_FOV_FRUST_LAB))
         .collect();
     let mut nuw = 0usize;
     for &lab in &uw_labels {
@@ -1188,7 +1202,16 @@ const UW_QUARTER_LABS: &[&str] = &[
     "710097d354", "710097d380", "710097d3a8", "710097d3d0", "710097d3f8",
     "710097d420", "710097d448", "710097d498", "710097d4c0",
 ];
+const UW_HEIGHT_LAB: &str = "7100dc1e50";
+const UW_HBUFFERS_LABS: &[&str] = &["710097ba00", "710097ba10", "710097cba4", "710097d2a4", "7100ed19e0"];
+const UW_HHALF_LABS: &[&str] = &["710097cbec", "710097d2d4", "710097d300", "710097d32c"];
+const UW_HQUARTER_LABS: &[&str] = &[
+    "710097d358", "710097d384", "710097d3ac", "710097d3d4", "710097d3fc",
+    "710097d424", "710097d44c", "710097d49c", "710097d4c4",
+];
 const UW_CENTRE_LAB: &str = "710097985c";
+const UW_FOV_PERSP_LAB: &str = "7100db6314";
+const UW_FOV_FRUST_LAB: &str = "7100db61f8";
 
 fn patch_uw_line(lab: &str, old: &str) -> Result<String, String> {
     if lab == UW_WIDTH_LAB {
@@ -1199,12 +1222,36 @@ fn patch_uw_line(lab: &str, old: &str) -> Result<String, String> {
             "L_{}: {{  uint64_t a = c->x[20] + 0ULL; c->x[8] = (uint64_t)(rd32(a));  }} if (recomps_uw_width()) c->x[8] = recomps_uw_width();   /* [uw_patch] */",
             lab
         ))
+    } else if lab == UW_HEIGHT_LAB {
+        if !old.contains("c->x[20]") || !old.contains("rd32(a)") {
+            return Err(format!("post_lift: unexpected aspect height line at {}: {}", lab, old));
+        }
+        Ok(format!(
+            "L_{}: {{  uint64_t a = c->x[20] + 4ULL; c->x[8] = (uint64_t)(rd32(a));  }} if (recomps_uw_height()) c->x[8] = recomps_uw_height();   /* [uw_patch] */",
+            lab
+        ))
     } else if lab == UW_CENTRE_LAB {
         if !old.contains("c->v[3] = t") {
             return Err(format!("post_lift: unexpected ultrawide centre line at {}: {}", lab, old));
         }
         Ok(format!(
-            "L_{}: {{ V128 t = c->v[0];  c->v[3] = t; }} if (recomps_uw_width()) {{ float off = (c->v[1].f[0] - 1280.0f) * 0.5f; if (off > 0) {{ c->v[0].f[0] = -off; c->v[1].f[0] -= off; }} }}   /* [uw_patch] */",
+            "L_{}: {{ V128 t = c->v[0];  c->v[3] = t; }} if (recomps_uw_width()) {{ float off = (c->v[1].f[0] - 1280.0f) * 0.5f; if (off > 0) {{ c->v[0].f[0] = -off; c->v[1].f[0] -= off; }} }} else if (recomps_uw_height()) {{ float off = (c->v[2].f[0] - 720.0f) * 0.5f; if (off > 0) {{ c->v[3].f[0] = -off; c->v[2].f[0] -= off; }} }}   /* [uw_patch] */",
+            lab
+        ))
+    } else if lab == UW_FOV_PERSP_LAB {
+        if !old.contains("f_7100da309c(c);") {
+            return Err(format!("post_lift: unexpected Vert+ perspective line at {}: {}", lab, old));
+        }
+        Ok(format!(
+            "L_{}: recomps_vert_plus_fov(c, 0); c->x[30] = 0x7100db6318ULL; f_7100da309c(c);   /* [uw_patch] */",
+            lab
+        ))
+    } else if lab == UW_FOV_FRUST_LAB {
+        if !old.contains("fnan32((float)0.5)") || !old.contains("c->v[1].f[0] = t") {
+            return Err(format!("post_lift: unexpected Vert+ frustum line at {}: {}", lab, old));
+        }
+        Ok(format!(
+            "L_{}: recomps_vert_plus_fov(c, 1); {{ float t = fnan32((float)0.5); vzero(&c->v[1]); c->v[1].f[0] = t; }}   /* [uw_patch] */",
             lab
         ))
     } else {
@@ -1217,6 +1264,12 @@ fn patch_uw_line(lab: &str, old: &str) -> Result<String, String> {
             Ok(format!("L_{}: c->x[{}] = (uint32_t)(recomps_uw_width() ? recomps_uw_width() / 4 : 0x140U);   /* [uw_patch] */", lab, reg))
         } else if UW_BUFFERS_LABS.contains(&lab) {
             Ok(format!("L_{}: c->x[{}] = (uint32_t)(recomps_uw_width() ? recomps_uw_width() : 0x500U);   /* [uw_patch] */", lab, reg))
+        } else if UW_HHALF_LABS.contains(&lab) {
+            Ok(format!("L_{}: c->x[{}] = (uint32_t)(recomps_uw_height() ? recomps_uw_height() / 2 : 0x168U);   /* [uw_patch] */", lab, reg))
+        } else if UW_HQUARTER_LABS.contains(&lab) {
+            Ok(format!("L_{}: c->x[{}] = (uint32_t)(recomps_uw_height() ? recomps_uw_height() / 4 : 0xb4U);   /* [uw_patch] */", lab, reg))
+        } else if UW_HBUFFERS_LABS.contains(&lab) {
+            Ok(format!("L_{}: c->x[{}] = (uint32_t)(recomps_uw_height() ? recomps_uw_height() : 0x2d0U);   /* [uw_patch] */", lab, reg))
         } else {
             Err(format!("post_lift: unknown ultrawide label {}", lab))
         }
@@ -1228,16 +1281,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uw_patch_all_20_sites_and_idempotent() {
+    fn uw_patch_all_41_sites_and_idempotent() {
         let width_in = "L_7100dc1e40: {  uint64_t a = c->x[20] + 0ULL; c->x[8] = (uint64_t)(rd32(a));  }";
         let width_out = patch_uw_line(UW_WIDTH_LAB, width_in).unwrap();
         assert!(width_out.contains("if (recomps_uw_width()) c->x[8] = recomps_uw_width();"));
         assert_eq!(patch_uw_line(UW_WIDTH_LAB, &width_out).unwrap(), width_out);
 
+        let height_in = "L_7100dc1e50: {  uint64_t a = c->x[20] + 4ULL; c->x[8] = (uint64_t)(rd32(a));  }";
+        let height_out = patch_uw_line(UW_HEIGHT_LAB, height_in).unwrap();
+        assert!(height_out.contains("if (recomps_uw_height()) c->x[8] = recomps_uw_height();"));
+        assert_eq!(patch_uw_line(UW_HEIGHT_LAB, &height_out).unwrap(), height_out);
+
         let centre_in = "L_710097985c: { V128 t = c->v[0];  c->v[3] = t; }";
         let centre_out = patch_uw_line(UW_CENTRE_LAB, centre_in).unwrap();
         assert!(centre_out.contains("float off = (c->v[1].f[0] - 1280.0f) * 0.5f;"));
+        assert!(centre_out.contains("float off = (c->v[2].f[0] - 720.0f) * 0.5f;"));
         assert_eq!(patch_uw_line(UW_CENTRE_LAB, &centre_out).unwrap(), centre_out);
+
+        let persp_in = "L_7100db6314: c->x[30] = 0x7100db6318ULL; f_7100da309c(c);";
+        let persp_out = patch_uw_line(UW_FOV_PERSP_LAB, persp_in).unwrap();
+        assert!(persp_out.contains("recomps_vert_plus_fov(c, 0);"));
+        assert_eq!(patch_uw_line(UW_FOV_PERSP_LAB, &persp_out).unwrap(), persp_out);
+
+        let frust_in = "L_7100db61f8: { float t = fnan32((float)0.5); vzero(&c->v[1]); c->v[1].f[0] = t; }";
+        let frust_out = patch_uw_line(UW_FOV_FRUST_LAB, frust_in).unwrap();
+        assert!(frust_out.contains("recomps_vert_plus_fov(c, 1);"));
+        assert_eq!(patch_uw_line(UW_FOV_FRUST_LAB, &frust_out).unwrap(), frust_out);
 
         for &lab in UW_BUFFERS_LABS {
             let line = format!("L_{}: c->x[9] = (uint32_t)(0x500ULL);", lab);
@@ -1257,16 +1326,39 @@ mod tests {
             assert!(out.contains("recomps_uw_width() ? recomps_uw_width() / 4 : 0x140U"));
             assert_eq!(patch_uw_line(lab, &out).unwrap(), out);
         }
+        for &lab in UW_HBUFFERS_LABS {
+            let line = format!("L_{}: c->x[1] = (uint32_t)(0x2d0ULL);", lab);
+            let out = patch_uw_line(lab, &line).unwrap();
+            assert!(out.contains("recomps_uw_height() ? recomps_uw_height() : 0x2d0U"));
+            assert_eq!(patch_uw_line(lab, &out).unwrap(), out);
+        }
+        for &lab in UW_HHALF_LABS {
+            let line = format!("L_{}: c->x[2] = (uint32_t)(0x168ULL);", lab);
+            let out = patch_uw_line(lab, &line).unwrap();
+            assert!(out.contains("recomps_uw_height() ? recomps_uw_height() / 2 : 0x168U"));
+            assert_eq!(patch_uw_line(lab, &out).unwrap(), out);
+        }
+        for &lab in UW_HQUARTER_LABS {
+            let line = format!("L_{}: c->x[2] = (uint32_t)(0xb4ULL);", lab);
+            let out = patch_uw_line(lab, &line).unwrap();
+            assert!(out.contains("recomps_uw_height() ? recomps_uw_height() / 4 : 0xb4U"));
+            assert_eq!(patch_uw_line(lab, &out).unwrap(), out);
+        }
         assert_eq!(
-            1 + UW_BUFFERS_LABS.len() + UW_HALF_LABS.len() + UW_QUARTER_LABS.len() + 1,
-            20
+            1 + UW_BUFFERS_LABS.len() + UW_HALF_LABS.len() + UW_QUARTER_LABS.len()
+                + 1 + UW_HBUFFERS_LABS.len() + UW_HHALF_LABS.len() + UW_HQUARTER_LABS.len()
+                + 3,
+            41
         );
     }
 
     #[test]
     fn uw_patch_rejects_unexpected_lines() {
         assert!(patch_uw_line(UW_WIDTH_LAB, "L_7100dc1e40: c->x[8] = 0;").is_err());
+        assert!(patch_uw_line(UW_HEIGHT_LAB, "L_7100dc1e50: c->x[8] = 0;").is_err());
         assert!(patch_uw_line(UW_CENTRE_LAB, "L_710097985c: c->v[0] = c->v[1];").is_err());
+        assert!(patch_uw_line(UW_FOV_PERSP_LAB, "L_7100db6314: return;").is_err());
+        assert!(patch_uw_line(UW_FOV_FRUST_LAB, "L_7100db61f8: return;").is_err());
         assert!(patch_uw_line("710097b9fc", "L_710097b9fc: ;").is_err());
     }
 

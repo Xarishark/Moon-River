@@ -39,17 +39,21 @@ static SRWLOCK g_heap_lock = SRWLOCK_INIT;
 
 static uint64_t used_memory(void) { return IMAGE_SIZE + 0x100000ull; }   /* program image + main thread stack */
 
-/* [moonriver] RECOMPS_ASPECT / RECOMPS_UW_WIDTH wider than 16:9: the render-target heap, 0x10400000, grows with the
- * width; the game is told it has as much more memory (it sizes its heap from this; the blocks it takes are fixed) */
+/* [moonriver] RECOMPS_ASPECT / RECOMPS_UW_WIDTH / RECOMPS_UW_HEIGHT outside 16:9: the render-target heap, 0x10400000,
+ * grows with the screen area (width for Hor+, height for Vert+); the game is told it has as much more memory. */
 static uint64_t aspect_extra(void) {
     const char *e = getenv("RECOMPS_ASPECT");
     double a = e ? atof(e) : 0.0;
-    if (!(a > 16.0 / 9.0 && a <= 8.0)) {
-        const char *uw = getenv("RECOMPS_UW_WIDTH");
-        int w = uw ? atoi(uw) : 0;
-        if (w > 1280 && w <= 8192) a = (double)w / 720.0;
+    double factor = 1.0;
+    if (a > 16.0 / 9.0 + 0.01 && a <= 8.0) factor = a * 9.0 / 16.0;
+    else if (a >= 0.25 && a < 16.0 / 9.0 - 0.01) factor = (16.0 / 9.0) / a;
+    else {
+        const char *uw = getenv("RECOMPS_UW_WIDTH"), *uh = getenv("RECOMPS_UW_HEIGHT");
+        int w = uw ? atoi(uw) : 0, h = uh ? atoi(uh) : 0;
+        if (w > 1280 && w <= 8192) factor = (double)w / 1280.0;
+        else if (h > 720 && h <= 4096) factor = (double)h / 720.0;
     }
-    return a > 16.0 / 9.0 && a <= 8.0 ? ((uint64_t)(0x10400000 * (a * 9.0 / 16.0 - 1.0)) + 0x1fffff) & ~0x1fffffull : 0;
+    return factor > 1.0 ? ((uint64_t)(0x10400000 * (factor - 1.0)) + 0x1fffff) & ~0x1fffffull : 0;
 }
 
 static void os_QueryMemoryInfo(Ctx *c) {

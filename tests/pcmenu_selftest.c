@@ -170,6 +170,17 @@ int main(int argc, char **argv) {
     change(asr, 1, 0); assert(!strcmp(k_rows[asr].val[g_cur[asr]], "stretch") && gfx_options()->aspect_stretch == 1 && !row_restart(asr));
     change(asr, 1, 0); assert(!strcmp(k_rows[asr].val[g_cur[asr]], "wide") && gfx_options()->aspect_stretch == 0 && row_restart(asr));
     change(asr, -1, 0); change(asr, -1, 0); assert(!strcmp(k_rows[asr].val[g_cur[asr]], "keep") && !row_restart(asr));
+    /* aspect_ratio: 16:9 / auto / 16:10 / 21:9 / 32:9, applies at next start */
+    int arr = row_of("aspect_ratio");
+    assert(arr >= 0 && row_count(arr) == 5 && !strcmp(k_rows[arr].val[g_cur[arr]], "16:9") && !row_restart(arr));
+    set_value(arr, 2); assert(!strcmp(k_rows[arr].val[g_cur[arr]], "16:10") && row_restart(arr));
+    set_value(arr, 0); assert(!strcmp(k_rows[arr].val[g_cur[arr]], "16:9") && !row_restart(arr));
+    /* shadow_scale: 1x / 2x / 4x, applies when panel closes (A_SCALE) */
+    int shr = row_of("shadow_scale");
+    assert(shr >= 0 && row_count(shr) == 3 && gfx_options()->shadow_scale == 1.0f && !row_restart(shr));
+    change(shr, 1, 0); assert(gfx_options()->shadow_scale == 2.0f && row_restart(shr));
+    change(shr, 1, 0); assert(gfx_options()->shadow_scale == 4.0f && row_restart(shr));
+    set_value(shr, 0); assert(gfx_options()->shadow_scale == 1.0f && !row_restart(shr));
     /* hud_area: live toggle between Centered (16:9) and Full screen */
     int hdr_row = row_of("hud_area");
     assert(hdr_row >= 0 && !strcmp(k_rows[hdr_row].val[g_cur[hdr_row]], "screen") && gfx_options()->hud_centre == 0 && !row_restart(hdr_row));

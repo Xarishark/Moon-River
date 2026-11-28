@@ -724,21 +724,66 @@ void recomps_movie_timeout_step(Ctx *c) {
 }
 
 /* ============================================================================
- * 4. Wide screens (21:9 / 32:9)
+ * 4. Aspect ratios: Hor+ wider than 16:9 (21:9 / 32:9) and Vert+ narrower than 16:9 (16:10 / 4:3)
  * ============================================================================ */
 unsigned recomps_uw_width(void) {
     static int w = -1;
     if (w < 0) {
-        const char *e = getenv("RECOMPS_UW_WIDTH");
-        w = e ? atoi(e) : 0;
-        if (w <= 1280) {
-            const char *ae = getenv("RECOMPS_ASPECT");
-            double a = ae ? atof(ae) : 0.0;
-            if (a > 16.0 / 9.0 + 0.01 && a <= 8.0) w = (int)(720.0 * a + 0.5) & ~1;
+        const char *ae = getenv("RECOMPS_ASPECT");
+        double a = ae ? atof(ae) : 0.0;
+        if (a > 16.0 / 9.0 + 0.01 && a <= 8.0) {
+            w = (int)(720.0 * a + 0.5) & ~1;
+        } else if (a >= 0.25 && a < 16.0 / 9.0 - 0.01) {
+            w = 0;
+        } else {
+            const char *e = getenv("RECOMPS_UW_WIDTH");
+            w = e ? atoi(e) : 0;
         }
         if (w <= 1280 || w > 8192) w = 0;
     }
     return (unsigned)w;
+}
+
+unsigned recomps_uw_height(void) {
+    static int h = -1;
+    if (h < 0) {
+        const char *ae = getenv("RECOMPS_ASPECT");
+        double a = ae ? atof(ae) : 0.0;
+        if (a >= 0.25 && a < 16.0 / 9.0 - 0.01) {
+            h = (int)(1280.0 / a + 0.5) & ~3;
+        } else if (a > 16.0 / 9.0 + 0.01 && a <= 8.0) {
+            h = 0;
+        } else {
+            const char *e = getenv("RECOMPS_UW_HEIGHT");
+            h = e ? (atoi(e) & ~3) : 0;
+        }
+        if (h <= 720 || h > 4096) h = 0;
+    }
+    return (unsigned)h;
+}
+
+/* Vert+ vertical FOV expansion for narrower-than-16:9 screens (e.g. 16:10 Steam Deck at 1280x800):
+ * keeps the exact 16:9 horizontal FOV while revealing more above and below.
+ * frustum == 0: called right before f_7100da309c (s0 = fovy, s1 = aspect).
+ * frustum == 1: called at entry to f_7100db61e8 (s0 = fovy, *(f32*)(x0 + 96) = aspect). */
+void recomps_vert_plus_fov(Ctx *c, int frustum) {
+    unsigned H = recomps_uw_height();
+    if (!H) return;
+    float want = 1280.0f / (float)H;
+    float asp = 0.0f;
+    if (frustum) {
+        if (!c->x[0]) return;
+        uint32_t bits = rd32(c->x[0] + 96ULL);
+        memcpy(&asp, &bits, 4);
+    } else {
+        asp = c->v[1].f[0];
+    }
+    if (fabsf(asp - want) < 0.01f) {
+        float fov = c->v[0].f[0];
+        if (fov > 0.01f && fov < 3.0f) {
+            c->v[0].f[0] = 2.0f * atanf(tanf(fov * 0.5f) * (16.0f / 9.0f) / asp);
+        }
+    }
 }
 
 /* ============================================================================
