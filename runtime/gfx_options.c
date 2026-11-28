@@ -86,6 +86,11 @@ static const char *const k_default_ini =
 ";   1.5 = 1920x1080, 2.0 = 2560x1440, 3.0 = 3840x2160 (4K): drawn larger, shown at the window's size.\r\n"
 "resolution_scale = 1.0\r\n"
 "\r\n"
+"; shadow_scale = 1 | 2 | 4      (Vulkan; 1 .. 4)\r\n"
+";   Shadow map resolution multiplier (1 = the game's 1024x2048, 2 = 2048x4096, 4 = 4096x8192).\r\n"
+";   Higher values make shadows sharper on desktop GPUs at extra GPU and VRAM cost. Applies when the PC panel closes.\r\n"
+"shadow_scale = 1\r\n"
+"\r\n"
 "; shader_wait = hold | skip      (Vulkan)\r\n"
 ";   What happens when a draw needs a shader or pipeline that is not ready yet (mostly the first time something is shown\r\n"
 ";   on this PC). hold: the frame waits for it (a late frame, a correct picture). skip: in and around a fight the draw is\r\n"
@@ -105,21 +110,21 @@ static const char *const k_default_ini =
 "profile = custom\r\n"
 "\r\n"
 "; aspect = keep | stretch | wide      (Vulkan)\r\n"
-";   [Recomps#1] keep: the game's 16:9 picture keeps its shape; a wider or taller window (an ultrawide monitor in\r\n"
-";   borderless or fullscreen mode) gets black bars at the sides or at the top and bottom. stretch: the picture fills\r\n"
-";   the window whatever its shape. wide: on a wider monitor (21:9, 32:9) the game draws at the monitor's shape: more\r\n"
-";   of the world at the sides, menus and the HUD in the middle, movies at 16:9 between black bars. On a 16:9 monitor\r\n"
-";   it is the same as keep. Use it with window = borderless or fullscreen.\r\n"
+";   [Recomps#1] keep: the game's picture keeps its shape; a wider or taller window (an ultrawide monitor or 16:10 display\r\n"
+";   in borderless or fullscreen mode) gets black bars at the sides or at the top and bottom. stretch: the picture fills\r\n"
+";   the window whatever its shape. wide: on a non-16:9 monitor (21:9 / 32:9 Hor+, or 16:10 / 4:3 Vert+) the game draws\r\n"
+";   natively at the monitor's shape, with movies at 16:9 between black bars. On a 16:9 monitor it is the same as keep.\r\n"
+";   Use it with window = borderless or fullscreen.\r\n"
 "aspect = keep\r\n"
 "\r\n"
-"; aspect_ratio = 16:9 | auto | <width>:<height>      (Vulkan; experimental; applies at the next start)\r\n"
-";   The shape of the game's own picture. 16:9: as made (\"Fixed\" in the game's Options). auto: the window's shape\r\n"
-";   at the start (borderless and fullscreen: the monitor's; \"Unlocked\"). Or a shape: 21:9, 32:9, 16:10, 9:10 ...\r\n"
-";   (or a number, 2.37). Wider than 16:9 shows more at the sides, narrower more above and below.\r\n"
+"; aspect_ratio = 16:9 | auto | <width>:<height>      (Vulkan; applies at the next start)\r\n"
+";   The shape of the game's own picture. 16:9: as made. auto: the window's shape at the start (borderless and fullscreen:\r\n"
+";   the monitor's). Or a shape: 16:10, 21:9, 32:9, 4:3 ... (or a number, 1.6 / 2.37). Wider than 16:9 shows more at the\r\n"
+";   sides (Hor+), narrower more above and below (Vert+).\r\n"
 "aspect_ratio = 16:9\r\n"
 "\r\n"
-"; hud_area = screen | 16:9      (with aspect = wide or aspect_ratio wider than 16:9; at once)\r\n"
-";   screen: the HUD's corners (health, gauges, score) at the screen's edges. 16:9: kept in a 16:9 area in the middle.\r\n"
+"; hud_area = screen | 16:9      (with aspect = wide or non-16:9 aspect_ratio; at once)\r\n"
+";   screen: anchors HUD elements to the screen edges. 16:9: keeps the HUD in a centered 16:9 area.\r\n"
 "hud_area = screen\r\n"
 "\r\n"
 "; frame_time_overlay = off | on\r\n"
@@ -276,7 +281,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     memset(o, 0, sizeof *o);
     o->bc7_textures = 1;                       /* #54: a graphics.ini from before the key */
     o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (profile = low and MR_TEXTURE_LOD_BIAS still change them) */
-    o->width = 1280; o->height = 720; o->scale = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
+    o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
     opt_path(o->path);
     if (!arg && !getenv("MR_GRAPHICS_CONFIG") && !getenv("MR_CONFIG")) gfx_ini_refresh(o->path);      /* [moonriver] a test's file stays as it is */
     FILE *f = fopen(o->path, "rb");
@@ -303,6 +308,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "console_mode")) o->handheld = !_stricmp(val, "handheld");
         else if (!_stricmp(key, "language")) { if (_stricmp(val, "auto")) snprintf(o->language, sizeof o->language, "%s", val); else o->language[0] = 0; }
         else if (!_stricmp(key, "resolution_scale")) { float v = (float)atof(val); if (v > 0) o->scale = v; }
+        else if (!_stricmp(key, "shadow_scale")) { float v = (float)atof(val); o->shadow_scale = v < 1.0f ? 1.0f : v > 4.0f ? 4.0f : v; }
         else if (!_stricmp(key, "anisotropic_filtering") || !_stricmp(key, "texture_lod_bias") || !_stricmp(key, "cutscene_fps")) { }      /* [moonriver] keys of older files: not used any more */
         else if (!_stricmp(key, "frame_time_overlay")) o->overlay = !_stricmp(val, "on") || !strcmp(val, "1");
         else if (!_stricmp(key, "profile")) o->profile = !_stricmp(val, "low");
@@ -339,17 +345,22 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         o->window_mode = 1;
         if (!arg) printf("graphics options: window=borderless (RecompLauncher's Big Picture mode; graphics.ini says windowed, and is kept)\n");
     }
-    /* [Recomps#1] aspect = wide: the game draws at the window's shape (monitor in borderless/fullscreen, client size
-     * in windowed mode), 720 high (RECOMPS_UW_WIDTH). A set variable wins.
+    /* [moonriver] Normalize aspect_ratio before aspect=wide so default 16:9 doesn't block aspect=wide auto-detection. */
+    if (o->aspect_ratio != -1.0f && (!(o->aspect_ratio >= 0.25f && o->aspect_ratio <= 8.0f) || fabsf(o->aspect_ratio - 16.0f / 9.0f) < 0.001f)) o->aspect_ratio = 0.0f;
+    /* [Recomps#1] aspect = wide: the game draws natively at the window's shape (monitor in borderless/fullscreen, client size
+     * in windowed mode): Hor+ 720 high for wider than 16:9 (RECOMPS_UW_WIDTH), Vert+ 1280 wide for narrower than 16:9 such as
+     * 16:10 Steam Deck (RECOMPS_UW_HEIGHT). A set variable or explicit aspect_ratio wins.
      * Startup only (!arg): gfx_option_set reloads on pcmenu's thread while the game window is live, where SDL video
-     * init/quit is unsafe and the running game's render width cannot change mid-session. */
+     * init/quit is unsafe and the running game's render size cannot change mid-session. */
     if (!arg) {
-        const char *uwe = getenv("RECOMPS_UW_WIDTH");
-        int env_w = uwe ? atoi(uwe) : 0;
+        const char *uwe = getenv("RECOMPS_UW_WIDTH"), *uhe = getenv("RECOMPS_UW_HEIGHT");
+        int env_w = uwe ? atoi(uwe) : 0, env_h = uhe ? atoi(uhe) : 0;
         if (env_w > 1280) env_w = env_w > 8192 ? 8192 : env_w; else env_w = 0;
+        if (env_h > 720) env_h = env_h > 4096 ? 4096 : env_h; else env_h = 0;
         if (o->wide_width < 0) {
             o->wide_width = env_w;
-            if (!o->wide_width) {
+            o->wide_height = env_w ? 0 : env_h;
+            if (!o->wide_width && !o->wide_height && o->aspect_ratio == 0.0f && !getenv("RECOMPS_ASPECT")) {
                 int dw = 0, dh = 0;
                 if (!o->window_mode) {
                     dw = o->width; dh = o->height;
@@ -366,18 +377,28 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
                     }
                 }
                 if (dw > 0 && dh > 0) {
-                    int w = (int)(720.0 * dw / dh + 0.5) & ~1;
-                    o->wide_width = w > 1280 ? (w > 8192 ? 8192 : w) : 0;
+                    double a = (double)dw / (double)dh;
+                    if (a > 16.0 / 9.0 + 0.01) {
+                        int w = (int)(720.0 * dw / dh + 0.5) & ~1;
+                        o->wide_width = w > 1280 ? (w > 8192 ? 8192 : w) : 0;
+                    } else if (a < 16.0 / 9.0 - 0.01 && a >= 0.25) {
+                        int h = (int)(1280.0 * dh / dw + 0.5) & ~3;
+                        o->wide_height = h > 720 ? (h > 4096 ? 4096 : h) : 0;
+                    }
                 }
             }
             if (o->wide_width && !env_w) { char n[16]; snprintf(n, sizeof n, "%d", o->wide_width); _putenv_s("RECOMPS_UW_WIDTH", n); }
+            if (o->wide_height && !env_h) { char n[16]; snprintf(n, sizeof n, "%d", o->wide_height); _putenv_s("RECOMPS_UW_HEIGHT", n); }
             if (o->wide_width) printf("graphics options: aspect=wide: %dx720 (RECOMPS_UW_WIDTH%s)\n", o->wide_width, env_w ? ", from environment" : "");
-            else printf("graphics options: aspect=wide: the %s is 16:9 or narrower, so the picture stays 16:9\n", o->window_mode ? "monitor" : "window");
-        } else if (env_w) {
-            o->wide_width = env_w;
+            else if (o->wide_height) printf("graphics options: aspect=wide: 1280x%d (RECOMPS_UW_HEIGHT%s)\n", o->wide_height, env_h ? ", from environment" : "");
+            else printf("graphics options: aspect=wide: the %s is 16:9, so the picture stays 16:9\n", o->window_mode ? "monitor" : "window");
+        } else {
+            if (env_w) o->wide_width = env_w;
+            if (env_h) o->wide_height = env_h;
         }
     } else if (o->wide_width < 0) {
         o->wide_width = g_opt.wide_width;
+        o->wide_height = g_opt.wide_height;
     }
     if (getenv("MR_UPSCALER")) o->upscaler = upscaler_of(getenv("MR_UPSCALER"));      /* [moonriver] issue 118 */
     if (getenv("MR_SHARPNESS")) { float v = (float)atof(getenv("MR_SHARPNESS")) / 100.0f; o->sharpness = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
@@ -395,7 +416,6 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     if (!getenv("MR_MODEL_LOD")) _putenv_s("MR_MODEL_LOD", o->model_lod_high ? "highest" : "game");      /* [moonriver] read by the game library */
     else o->model_lod_high = !_stricmp(getenv("MR_MODEL_LOD"), "highest");
     /* [moonriver] aspect_ratio: the game library and the renderer read RECOMPS_ASPECT; a set variable (test runs) wins */
-    if (o->aspect_ratio != -1.0f && (!(o->aspect_ratio >= 0.25f && o->aspect_ratio <= 8.0f) || fabsf(o->aspect_ratio - 16.0f / 9.0f) < 0.001f)) o->aspect_ratio = 0.0f;
     if (o->aspect_ratio > 0.0f && !getenv("RECOMPS_ASPECT")) { char n[32]; snprintf(n, sizeof n, "%.6f", o->aspect_ratio); _putenv_s("RECOMPS_ASPECT", n); }
     if (o->hud_centre && !getenv("RECOMPS_HUD_CENTRE")) _putenv_s("RECOMPS_HUD_CENTRE", "1");
     if (getenv("RECOMPS_ASPECT")) printf("graphics options: aspect_ratio %s (the game's screen width / height; experimental)\n", getenv("RECOMPS_ASPECT"));
@@ -416,15 +436,15 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         if (!getenv("MR_PACE_RATE")) _putenv_s("MR_PACE_RATE", n);
         printf("graphics options: frame_rate=%d: paced at %d fps, keeping real time\n", o->frame_rate, o->frame_rate);
     }
-    if (o->profile == 1) {       /* the low-end profile wins over the three keys it sets, wherever they stand in the file (values: O1_options.md, session 9) */
-        o->scale = GFX_LOW_SCALE; o->aniso = 0; o->texture_lod_bias = 0.0f; o->present = 0;
+    if (o->profile == 1) {       /* the low-end profile wins over the keys it sets, wherever they stand in the file (values: O1_options.md, session 9) */
+        o->scale = GFX_LOW_SCALE; o->shadow_scale = 1.0f; o->aniso = 0; o->texture_lod_bias = 0.0f; o->present = 0;
     }
     printf("graphics profile: %s\n", o->profile == 1 ? "low (weak or integrated GPU): resolution_scale=" GFX_LOW_SCALE_TEXT ", the game's own texture filtering, vsync=clock; these keys of the file are not used"
                                                      : "custom (every key of graphics.ini as written; 'profile = low' is the set for a weak or integrated GPU)");
     static const char *const k_win[3] = {"windowed", "borderless", "fullscreen"}, *const k_vs[6] = {"clock", "on", "off", "mailbox", "display", "auto"};
-    printf("graphics options: %s (%s): renderer=%s window=%s %dx%d vsync=%s gpu=%s console_mode=%s resolution_scale=%.2f anisotropic_filtering=%d frame_time_overlay=%s aspect=%s%s\n", o->path,
+    printf("graphics options: %s (%s): renderer=%s window=%s %dx%d vsync=%s gpu=%s console_mode=%s resolution_scale=%.2f shadow_scale=%.2f anisotropic_filtering=%d frame_time_overlay=%s aspect=%s%s\n", o->path,
            written ? "written with the defaults" : f ? "read" : "NOT readable, defaults used", o->renderer ? "opengl" : "vulkan", k_win[o->window_mode], o->width, o->height, k_vs[o->present],
-           o->gpu[0] ? o->gpu : "auto", o->handheld ? "handheld" : "docked", o->scale, o->aniso, o->overlay ? "on" : "off", o->aspect_stretch ? "stretch" : o->wide_width ? "wide" : "keep", unknown ? " (lines with an unknown key were ignored)" : "");
+           o->gpu[0] ? o->gpu : "auto", o->handheld ? "handheld" : "docked", o->scale, o->shadow_scale, o->aniso, o->overlay ? "on" : "off", o->aspect_stretch ? "stretch" : (o->wide_width || o->wide_height) ? "wide" : "keep", unknown ? " (lines with an unknown key were ignored)" : "");
     {   char pw[16]; static const char *const k_hdr[3] = {"auto", "off", "on"};      /* [Recomps#1] finding 147 */
         if (o->hdr_paper_white > 0) snprintf(pw, sizeof pw, "%.0f", o->hdr_paper_white); else snprintf(pw, sizeof pw, "auto");
         printf("graphics options: hdr=%s hdr_format=%s hdr_paper_white=%s hdr_gamma=%s hdr_peak=%.0f (0 = auto)\n", k_hdr[o->hdr], o->hdr_scrgb ? "scrgb" : "hdr10", pw, o->hdr_srgb ? "srgb" : "2.2", o->hdr_peak); }
@@ -595,7 +615,7 @@ int gfx_option_set(const char *key, const char *val) {
     g_opt.window_mode = t.window_mode; g_opt.width = t.width; g_opt.height = t.height;
     g_opt.present = t.present; g_opt.aniso = t.aniso; g_opt.aspect_stretch = t.aspect_stretch;
     g_opt.overlay = t.overlay;
-    g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.hud_centre = t.hud_centre;
+    g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre;
     g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.upscaler = t.upscaler;
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;
     g_opt.frame_gen_kind = t.frame_gen_kind; g_opt.frame_gen_no_hud = t.frame_gen_no_hud;

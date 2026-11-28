@@ -39,6 +39,8 @@ typedef struct {
     int frame_gen;          /* [moonriver] what runs: 0 off | 1 fsr | 2 dlss (nvn_vk_fg.c); env MR_FRAMEGEN = off | on | fsr | dlss | test (3) wins */
     float hdr_peak;         /* [moonriver] hdr_peak: the scene's brightest parts in nits with HDR on (80 .. 10000); 0 = auto (nvn_vk_draw.c hdr_var) */
     int wide_width;         /* [Recomps#1] aspect = wide: the game's render width on an ultrawide monitor (0 = 16:9) */
+    int wide_height;        /* [moonriver] aspect = wide: the game's render height on a taller monitor such as 16:10 (0 = 720) */
+    float shadow_scale;     /* [moonriver] shadow_scale = 1 .. 4 (default 1.0): Bayonetta 2's 1024x2048 shadow map multiplier (Vulkan; env MR_SHADOW_SCALE wins) */
     char language[16];      /* [moonriver] language = auto ("") or a language code (en-US, fr, ...); env MR_LANGUAGE wins (nnmisc.c) */
 } GfxOptions;
 const GfxOptions *gfx_options(void);      /* any thread; read once (the file is written with defaults when it does not exist) */

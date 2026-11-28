@@ -929,6 +929,7 @@ struct VTex {
     uint32_t touch_gen, attach_gen;                /* bumped on layout change / upload / write; matches g_attach_gen while bound as target */
     int rs; float sx, sy;                          /* track O: rs = 1 when the image is scaled from the game's texture, smaller or larger (w, h are the image's; sx, sy = image / game; PR #8) */
     int post;                                      /* [moonriver] issue 118: of the picture's scale (after FSR), not the scene's (rs_size) */
+    int shadow;                                    /* shadow map target scaled by shadow_scale (not a screen target for dither heuristics) */
     VView *views; VTex *next, *prev;
 };
 /* ---- Track O: internal resolution scale (graphics.ini resolution_scale; MR_VK_SCALE wins; plan\phases\O1_options.md, session 7).
@@ -970,6 +971,17 @@ static float rs_scale(void) {
     return g_rs;
 }
 static float rs_render_scale(void) { rs_scale(); return g_rs_r; }
+static float g_rs_sh = -1.0f;
+static float rs_shadow_scale(void) {
+    if (g_rs_sh < 0) {
+        const char *e = getenv("MR_SHADOW_SCALE");
+        float v = e && atof(e) > 0 ? (float)atof(e) : gfx_options()->shadow_scale;
+        if (v < 1.0f) v = 1.0f;
+        if (v > 4.0f) v = 4.0f;
+        g_rs_sh = v;
+    }
+    return g_rs_sh;
+}
 /* [moonriver] aspect ratios (RECOMPS_ASPECT, game_shim_eh.c; Witch Time's docs/STATUS.md "Aspect ratios"): wider than 16:9 the game's
  * window is wider, but its scene targets keep 16:9 sizes (1600x896 ...) and are stretched into it: such a target (of
  * the 16:9 class, not of the window's) is made this much wider again, so the scene has the window's pixels across */
@@ -978,7 +990,8 @@ static float rs_xstretch(void) {
     if (v < 0) { const char *e = getenv("RECOMPS_ASPECT"); float a = e ? (float)atof(e) : 0.0f; v = a > 16.0f / 9.0f && a <= 8.0f ? a * 9.0f / 16.0f : 1.0f; }
     return v;
 }
-#define RS_ON (rs_scale() != 1.0f || rs_render_scale() != 1.0f || rs_xstretch() != 1.0f)
+#define RS_SCREEN_ON (rs_scale() != 1.0f || rs_render_scale() != 1.0f || rs_xstretch() != 1.0f)
+#define RS_ON (RS_SCREEN_ON || rs_shadow_scale() != 1.0f)
 #include "rs_pyramid.h"
 /* [Recomps#1] the screen size the classes derive from is the game's window texture (Bayonetta 2: 1280x720, the size it
  * renders at; Smash: 1920x1080): nvn_gl.c win_initialize tells it (nvn_vk_rs_base); 1280x720 before that. With Smash's
@@ -1429,11 +1442,18 @@ static void vt_put(Tex *t, int level, int layer, int w, int h, int d, const void
 static LONG64 g_ta_n, g_ta_bytes, g_ta_tk, g_ta_max_tk, g_late_n, g_late_tk, g_late_fight_n, g_late_fight_tk, g_up_fr_tk, g_up_fr_bytes;
 static int g_up_fr_n, g_ta_inside;
 static volatile LONG g_in_fight;                   /* nvn_vk_m4.c (included further down) */
-/* track O: a texture of the game's size gw x gh is a target of the screen class; kind: its Fmt's */
+/* Bayonetta 2 shadow map atlas: 1024x2048 depth-stencil 2D render target and sampled copy (two stacked 1024x1024 cascades). */
+static int rs_shadow_class(const Tex *t, const VTex *vt, int gw, int gh) {
+    return vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT && !t->b.packaged && !vt->decode &&
+           (t->b.target == 1 || t->b.target == 5) && vt->layers == 1 && gw == 1024 && gh == 2048;
+}
+/* track O: a texture of the game's size gw x gh is a target of the screen class (1) or shadow map class (2); kind: its Fmt's */
 static int rs_wants(Tex *t, const VTex *vt, int gw, int gh, int kind) {
     const TexBuilder *b = &t->b;
-    return RS_ON && (((b->target == 1 || b->target == 5) && vt->layers == 1) || (b->target == 4 && rs_extra_class(gw, gh))) && !vt->decode && !b->packaged && rs_screen_class(gw, gh) && !(rs_ui_native() && wintex_is(t)) && !rs_keep_has(t) &&
-           (vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT || (kind != 4 && fmt_supported(vt->fmt, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)));
+    if (rs_shadow_scale() > 1.0f && rs_shadow_class(t, vt, gw, gh) && !rs_keep_has(t)) return 2;
+    if (!RS_SCREEN_ON) return 0;
+    return ((((b->target == 1 || b->target == 5) && vt->layers == 1) || (b->target == 4 && rs_extra_class(gw, gh))) && !vt->decode && !b->packaged && rs_screen_class(gw, gh) && !(rs_ui_native() && wintex_is(t)) && !rs_keep_has(t) &&
+           (vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT || (kind != 4 && fmt_supported(vt->fmt, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)))) ? 1 : 0;
 }
 static VTex *vt_get2(Tex *t, int sync) {
     VTex *vt = t->vk;
@@ -1460,10 +1480,20 @@ static VTex *vt_get2(Tex *t, int sync) {
         vt->levels = nvn_front_tex_levels(t); vt->layers = nvn_front_tex_layers(t); vt->samples = b->samples > 1 ? b->samples : 1; vt->is3d = b->target == 2;
         if (b->target == 0 || b->target == 3) { ci.imageType = VK_IMAGE_TYPE_1D; vt->h = 1; if (b->target == 3) vt->layers = b->height > 0 && b->depth <= 1 ? b->height : vt->layers; }
         else ci.imageType = vt->is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
-        if (rs_wants(t, vt, vt->w, vt->h, f.kind)) {      /* track O: a screen-class target */
+        int rsk = rs_wants(t, vt, vt->w, vt->h, f.kind);
+        if (rsk) {      /* track O: a screen-class (1) or shadow-map (2) target */
             int gw = vt->w, gh = vt->h, lv = 1;
-            vt->post = (gw == g_rs_bw && gh == g_rs_bh) || rs_post_has(t);      /* [moonriver] issue 118: the window's size (window textures, UI captures, a movie's Y plane) and the tonemap's targets */
-            rs_size(gw, gh, vt->post, &vt->w, &vt->h);
+            if (rsk == 2) {
+                float sh = rs_shadow_scale();
+                int maxd = V.props.limits.maxImageDimension2D ? (int)V.props.limits.maxImageDimension2D : 4096;
+                vt->w = (int)((float)gw * sh + 0.5f); vt->h = (int)((float)gh * sh + 0.5f);
+                if (vt->w > maxd) vt->w = maxd; if (vt->h > maxd) vt->h = maxd;
+                if (vt->w < 1) vt->w = 1; if (vt->h < 1) vt->h = 1;
+                vt->shadow = 1;
+            } else {
+                vt->post = (gw == g_rs_bw && gh == g_rs_bh) || rs_post_has(t);      /* [moonriver] issue 118: the window's size (window textures, UI captures, a movie's Y plane) and the tonemap's targets */
+                rs_size(gw, gh, vt->post, &vt->w, &vt->h);
+            }
             vt->rs = 1; vt->sx = (float)vt->w / (float)gw; vt->sy = (float)vt->h / (float)gh;
             while ((vt->w >> lv) || (vt->h >> lv)) lv++;
             if (vt->levels > lv) vt->levels = lv;
@@ -1475,7 +1505,7 @@ static VTex *vt_get2(Tex *t, int sync) {
             if (on && (b->target == 1 || b->target == 5 || b->target == 4) && !vt->decode && (vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT || fmt_supported(vt->fmt, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))) {
                 uint64_t key = (uint64_t)b->width << 40 | (uint64_t)b->height << 24 | (uint64_t)b->format << 8 | (uint64_t)vt->layers ^ (uint64_t)b->flags << 56, k;
                 for (k = 0; k < (uint64_t)nseen && seen[k] != key; k++) {}
-                if (k == (uint64_t)nseen && nseen < 512) { seen[nseen++] = key; printf("nvn_vk_rt: TEST: image %dx%d format 0x%x target %d layers %d levels %d samples %d flags 0x%x -> %s (frame %lld)\n", b->width, b->height, b->format, b->target, vt->layers, vt->levels, vt->samples, (unsigned)b->flags, vt->rs ? "scaled" : "game size", nvn_front_frame_next()); }
+                if (k == (uint64_t)nseen && nseen < 512) { seen[nseen++] = key; printf("nvn_vk_rt: TEST: image %dx%d format 0x%x target %d layers %d levels %d samples %d flags 0x%x -> %s %dx%d (frame %lld)\n", b->width, b->height, b->format, b->target, vt->layers, vt->levels, vt->samples, (unsigned)b->flags, vt->shadow ? "scaled shadow" : vt->rs ? "scaled" : "game size", vt->w, vt->h, nvn_front_frame_next()); }
             }
         }
         ci.format = vt->fmt; ci.extent.width = (uint32_t)vt->w; ci.extent.height = (uint32_t)vt->h; ci.extent.depth = (uint32_t)(vt->is3d ? vt->d : 1);
@@ -1565,12 +1595,12 @@ static void blit_image_aspects(VkImage src, VkImage dst, const VkImageBlit *b, V
  * the new images. When the scale leaves or reaches 1.0 the fragment stages change translation (g_rs_flips): each is looked up
  * again at its next draw, held like the first run at a scale when it was never made. */
 static void rs_apply(void) {
-    float was = rs_scale(), was_r = rs_render_scale();
+    float was = rs_scale(), was_r = rs_render_scale(), was_sh = rs_shadow_scale();
     int n = 0, was_on = RS_ON;
     LONG64 t0 = tk();
     LARGE_INTEGER fq;
-    g_rs = -1;
-    if (rs_scale() == was && rs_render_scale() == was_r) return;      /* (the upscaler mode is latched again either way) */
+    g_rs = -1; g_rs_sh = -1;
+    if (rs_scale() == was && rs_render_scale() == was_r && rs_shadow_scale() == was_sh) return;      /* (the upscaler mode is latched again either way) */
     if (was_on != RS_ON) g_rs_flips++;
     for (VTex *vt = g_vtex_all, *next; vt; vt = next) {      /* a new image goes to the head of the list: not met here */
         Tex *t = vt->t;
@@ -1596,7 +1626,7 @@ static void rs_apply(void) {
     cmd_wait_all();
     garbage_collect();
     QueryPerformanceFrequency(&fq);
-    printf("nvn_vk_scale: internal resolution scale %.3f -> %.3f (the scene's %.3f -> %.3f) while the game runs: %d images made again in %.1f ms\n", (double)was, (double)rs_scale(), (double)was_r, (double)rs_render_scale(), n, (double)(tk() - t0) * 1000.0 / (double)fq.QuadPart);
+    printf("nvn_vk_scale: internal resolution scale %.3f -> %.3f (the scene's %.3f -> %.3f, shadows %.2f -> %.2f) while the game runs: %d images made again in %.1f ms\n", (double)was, (double)rs_scale(), (double)was_r, (double)rs_render_scale(), (double)was_sh, (double)rs_shadow_scale(), n, (double)(tk() - t0) * 1000.0 / (double)fq.QuadPart);
 }
 /* Session 8, render thread, after every present. A texture used to get its image, and its texels read out of the game's
  * memory (hash, de-swizzle, copy into the stream ring), at the first draw that sampled it: the first frame of a fight paid
@@ -2544,7 +2574,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
     LONG64 rt0 = g_ptm_on > 0 ? tk() : 0;
     int r = u < 32 ? tex_lookup_h(nh, &t, &view, &sp, &m) : 0;
     if (g_ptm_on > 0) { LONG64 x = tk(); g_ptr[0] += x - rt0; rt0 = x; }
-    int is_movie = (r & 1) && t->b.format == 0x1 && t->b.target == 1 && t->b.height == g_rs_bh && t->b.width * 9 == t->b.height * 16;
+    int is_movie = (r & 1) && t->b.format == 0x1 && t->b.target == 1 && ((t->b.height == g_rs_bh && t->b.width * 9 == t->b.height * 16) || (g_rs_bh > 720 && t->b.width == 1280 && (t->b.height == 720 || t->b.height == 736)));
     if (is_movie && s == 1) g_movie_y = 1;      /* [moonriver] a movie's Y plane */
     g_dtex[g_ndtex].view = g_dummy.v[dim]; g_dtex[g_ndtex].smp = g_smp_default; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (r & 1) {
@@ -2563,7 +2593,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
         VkImageView dither = fsr_dither_view(s, u, t, vt, &view);      /* [moonriver] issue 118: this frame's phase of the dither while FSR runs (may end the pass) */
         if (!dither) dither = fsr_up_view(s, t, vt, &view);           /* [moonriver] issue 118: FSR's output for a tonemap at the picture's scale (may end the pass) */
         if (g_ptm_on > 0) { LONG64 x = tk(); g_ptr[1] += x - rt0; rt0 = x; }
-        int fs_scr = (vt->rs || rs_keep_has(t)) ? 1 : 0;
+        int fs_scr = ((vt->rs && !vt->shadow) || rs_keep_has(t)) ? 1 : 0;
         int fs_sml = (!fs_scr && t->b.width <= 64 && t->b.height <= 64) ? 1 : 0;
         if (s == 1) { g_fs_screen |= fs_scr; g_fs_small |= fs_sml; }      /* [moonriver] the dither */
         EView e;
@@ -5462,6 +5492,7 @@ static unsigned g_uw_fxn;
 static uint8_t g_uw_cam[32][4096];                /* 3D camera-locked backdrop camera blocks (c4: View + Proj) */
 static unsigned g_uw_camn;
 static float g_uw_bars;                           /* screen width of a movie draw just prepared: its sides are cleared black */
+static float g_uw_hbars;                          /* screen height of a tall-screen movie draw: its top & bottom are cleared black */
 
 /* Update a host-side scratch buffer that buf_ref streams into R.ring: invalidate R.acache whenever its bytes change so
  * a later draw in the same batch never reuses an earlier draw's cached ring offset. */
@@ -5476,6 +5507,12 @@ static int uw_centred_x(const float *m) {
     if (W < 1281.0f || W > 8192.0f || fabsf(m[3] * W - 1280.0f) > 1.0f || m[1] != 0 || fabsf(m[5] - 2.0f) > 1e-4f || fabsf(m[7] - 1.0f) > 1e-4f ||
         m[12] != 0 || m[13] != 0 || m[14] != 0 || m[15] != 1.0f) return 0;
     return (int)W;
+}
+static int uw_centred_y(const float *m) {
+    float H = m[5] > 1.0f ? 1440.0f / m[5] : 0;
+    if (H < 721.0f || H > 4096.0f || fabsf(m[7] * H - 720.0f) > 1.0f || m[4] != 0 || fabsf(m[0] - 2.0f) > 1e-4f || fabsf(m[3] - 1.0f) > 1e-4f ||
+        m[12] != 0 || m[13] != 0 || m[14] != 0 || m[15] != 1.0f) return 0;
+    return (int)H;
 }
 static int uw_vrange(const Cmd *m, int indexed, uint64_t *lo, uint64_t *hi) {
     const uint64_t *a = m->a;
@@ -5501,6 +5538,10 @@ static int uw_vrange(const Cmd *m, int indexed, uint64_t *lo, uint64_t *hi) {
 }
 static int uw_is_screen_tex(const Tex *t, int W) {
     if (!t || t->dead || !t->gpu_written || t->b.width <= 0 || t->b.height <= 0) return 0;
+    if (g_rs_bh > 720 && g_rs_bw <= 1280) {
+        int th = t->b.height, H = g_rs_bh;
+        return abs(th - H) <= 1 || abs(th - H / 2) <= 1 || abs(th - H / 4) <= 1;
+    }
     int tw = t->b.width;
     return abs(tw - W) <= 1 || abs(tw - W / 2) <= 1 || abs(tw - W / 4) <= 1;
 }
@@ -5528,12 +5569,15 @@ static int uw_is_movie_fx(void) {
     return 0;
 }
 static int uw_fx_begin(const Cmd *m, int indexed) {
+    int tall = g_rs_bh > 720 && g_rs_bw <= 1280;
     {   /* the screen-copy pass (Panther Within's zoom blur): unit quad, float3 at stride 12, its 4x4 in block 8 */
         const Range *b = &R.ubo[0][8];
-        if (b->addr && b->size >= 64 && b->size <= sizeof g_uw_fx[0] && R.vstream[0].stride == 12 && (R.vattr[0] & 0xff) == 0x22 && uw_centred_x(P(b->addr))) {
+        if (b->addr && b->size >= 64 && b->size <= sizeof g_uw_fx[0] && R.vstream[0].stride == 12 && (R.vattr[0] & 0xff) == 0x22 &&
+            (tall ? uw_centred_y(P(b->addr)) : uw_centred_x(P(b->addr)))) {
             uint8_t tmp[256];
             memcpy(tmp, P(b->addr), (size_t)b->size);
-            ((float *)tmp)[0] = 2.0f; ((float *)tmp)[3] = 1.0f;
+            if (tall) { ((float *)tmp)[5] = 2.0f; ((float *)tmp)[7] = 1.0f; }
+            else { ((float *)tmp)[0] = 2.0f; ((float *)tmp)[3] = 1.0f; }
             uint8_t *p = g_uw_fx[g_uw_fxn++ & 4095];
             uw_write_cached(p, tmp, (size_t)b->size);
             g_uw_keep = *b; g_uw_on = 1 + 8;
@@ -5551,8 +5595,8 @@ static int uw_fx_begin(const Cmd *m, int indexed) {
         int f = 0; for (int i = 0; i < ns; i++) if (!strcmp(seen[i], kk)) { f = 1; break; }
         if (!f && ns < 4096 && q[28] == 0 && q[29] == 0 && q[31] == 1.0f) { strcpy(seen[ns++], kk); printf("UWFX f%lld %s\n", nvn_front_frame_next(), kk); }
     }
-    float W = (float)g_rs_bw;
-    if (W < 1281.0f || fabsf(q[28]) > 1e-4f || fabsf(q[29]) > 1e-4f || q[31] <= 1e-4f) return 0;
+    float W = (float)g_rs_bw, H = (float)g_rs_bh;
+    if ((!tall && W < 1281.0f) || (tall && H < 721.0f) || fabsf(q[28]) > 1e-4f || fabsf(q[29]) > 1e-4f || q[31] <= 1e-4f) return 0;
     int axis = q[16] != 0 && q[21] != 0 && fabsf(q[17]) <= 1e-4f * q[31] && fabsf(q[20]) <= 1e-4f * q[31];
     int ortho2d = fabsf(q[30]) <= 1e-4f && fabsf(q[31] - 1.0f) < 1e-4f && fabsf(q[18]) <= 1e-4f && fabsf(q[22]) <= 1e-4f;
     if (!axis && !(ortho2d && (fabsf(q[16]) + fabsf(q[17]) > 1e-4f) && (fabsf(q[20]) + fabsf(q[21]) > 1e-4f))) return 0;
@@ -5567,6 +5611,30 @@ static int uw_fx_begin(const Cmd *m, int indexed) {
         float x = (q[16] * v[0] + q[17] * v[1] + q[18] * v[2] + q[19]) / vw;
         float y = (q[20] * v[0] + q[21] * v[1] + q[22] * v[2] + q[23]) / vw;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (tall) {
+        if (y0 <= -0.995f && y1 >= 0.995f) return 0;
+        float span = (y1 - y0) * H / 1440.0f;
+        int has_scr = uw_has_screen_tex(1280);
+        float xmin = has_scr ? 0.90f : 0.98f;
+        if (uw_log_on() && x0 <= -xmin && x1 >= xmin) { static int n; if (n++ < 40) printf("UWFXQ(tall) f%lld vs#%d fs#%d x %.3f..%.3f y %.3f..%.3f span %.3f scr %d\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, x0, x1, y0, y1, span, has_scr); }
+        float edge = 720.0f / H;
+        int full_centered = axis && x0 <= -xmin && x1 >= xmin && fabsf(y0 + y1) <= 0.06f && span >= 0.85f;
+        int partial_16_9 = axis && ortho2d && fabsf(y0 + y1) <= 0.04f && fabsf(span - 1.0f) <= 0.03f && (x0 <= -0.95f || x1 >= 0.95f) && (x1 - x0) >= 0.45f;
+        int edge_sheet = ortho2d && x0 <= -0.98f && x1 >= 0.98f && (
+            (fabsf(y0 + edge) < 0.08f && y1 >= 0.5f) || (fabsf(y1 - edge) < 0.08f && y0 <= -0.5f)
+        );
+        if (!full_centered && !partial_16_9 && !edge_sheet) return 0;
+        if (full_centered && fabsf(q[31] - 1.0f) < 1e-4f && q[0] == 1.0f && q[1] == 1.0f && q[2] == 1.0f && uw_is_movie_fx()) { g_uw_hbars = H; return 0; }
+        uint8_t tmp[256];
+        memcpy(tmp, q, (size_t)u->size);
+        float s = H / 720.0f;
+        ((float *)tmp)[20] *= s; ((float *)tmp)[21] *= s; ((float *)tmp)[22] *= s; ((float *)tmp)[23] *= s;
+        uint8_t *p = g_uw_fx[g_uw_fxn++ & 4095];
+        uw_write_cached(p, tmp, (size_t)u->size);
+        g_uw_keep = *u; g_uw_on = 1 + 4;
+        R.ubo[0][4].addr = (uint64_t)(uintptr_t)p;
+        return 1;
     }
     if (x0 <= -0.995f && x1 >= 0.995f) return 0;
     float span = (x1 - x0) * W / 2560.0f;
@@ -5596,9 +5664,11 @@ static int uw_fx_begin(const Cmd *m, int indexed) {
 static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     /* Camera-locked 3D backdrop quads (e.g. Angel Book cathedral hallway, drawn in both Z-prepass and color pass):
      * c4 (R.ubo[0][1]) holds row-major View[0..15] + Proj[16..31], c5 (R.ubo[0][2]) holds row-major Model 3x4.
-     * When R_view * R_model ~= I and the planar mesh fills screen height at ~16:9 width, widen Proj row 0 by W/1280. */
-    float W = (float)g_rs_bw;
-    if (W < 1281.0f || fabsf(R.viewport[2] - W) > 0.5f || fabsf(R.viewport[3] - 720.0f) > 0.5f) return 0;
+     * When R_view * R_model ~= I and the planar mesh fills one screen axis at ~16:9 on the other, expand the short Proj row. */
+    int tall = g_rs_bh > 720 && g_rs_bw <= 1280;
+    float W = (float)g_rs_bw, H = (float)g_rs_bh;
+    if ((!tall && (W < 1281.0f || fabsf(R.viewport[2] - W) > 0.5f || fabsf(R.viewport[3] - 720.0f) > 0.5f)) ||
+        (tall && (H < 721.0f || fabsf(R.viewport[2] - 1280.0f) > 0.5f || fabsf(R.viewport[3] - H) > 0.5f))) return 0;
     if ((R.vattr[0] & 0xff) != 0x22 || (R.vattr[0] >> 8 & 31) != 0 || (R.vattr[0] >> 14 & 0xffff) != 0) return 0;
     uint32_t stride = R.vstream[0].stride;
     if (stride < 12 || !R.vbuf[0].addr) return 0;
@@ -5635,8 +5705,26 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         if (ny < ny0) ny0 = ny; if (ny > ny1) ny1 = ny;
         if (vz < vz0) vz0 = vz; if (vz > vz1) vz1 = vz;
     }
-    if (ny0 > -0.95f || ny1 < 0.95f || (nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
     if (vz1 - vz0 >= 0.5f * (-vz0)) return 0;
+    if (tall) {
+        if (nx0 > -0.95f || nx1 < 0.95f || (ny0 <= -0.995f && ny1 >= 0.995f)) return 0;
+        float scale = H / 720.0f, sy0 = ny0 * scale, sy1 = ny1 * scale;
+        int full = sy0 < -0.85f && sy1 > 0.85f && fabsf(sy0 + sy1) < 0.30f;
+        int thalf = sy0 < -0.85f && fabsf(sy1) < 0.25f;
+        int bhalf = sy1 > 0.85f && fabsf(sy0) < 0.25f;
+        if (!full && !thalf && !bhalf) return 0;
+        uint8_t tmp[4096];
+        memcpy(tmp, V, (size_t)u1->size);
+        ((float *)tmp)[20] *= scale; ((float *)tmp)[21] *= scale;
+        ((float *)tmp)[22] *= scale; ((float *)tmp)[23] *= scale;
+        uint8_t *p = g_uw_cam[g_uw_camn++ & 31];
+        uw_write_cached(p, tmp, (size_t)u1->size);
+        g_uw_keep = *u1; g_uw_on = 1 + 1;
+        R.ubo[0][1].addr = (uint64_t)(uintptr_t)p;
+        if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D(tall) f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
+        return 1;
+    }
+    if (ny0 > -0.95f || ny1 < 0.95f || (nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
     float scale = W / 1280.0f, sx0 = nx0 * scale, sx1 = nx1 * scale;
     int full = sx0 < -0.85f && sx1 > 0.85f && fabsf(sx0 + sx1) < 0.30f;
     int lhalf = sx0 < -0.85f && fabsf(sx1) < 0.25f;
@@ -5653,10 +5741,133 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
     return 1;
 }
+/* Tall screens narrower than 16:9 (16:10 Steam Deck 1280x800, 4:3 1280x960): mirror of uw2d_begin on the Y axis.
+ * 2D layout is 1280x720 centered vertically by post_lift's UW_CENTRE_LAB; full-screen backdrops stretch vertically,
+ * HUD top/bottom elements anchor to the screen edges when hud_area = screen, and menus stay centered in 16:9. */
+static void tall2d_begin(const Cmd *m, int indexed) {
+    if (R.nattr < 9) return;
+#define UW_F4(i, off) ((R.vattr[i] & 0xff) == 0x2e && (R.vattr[i] >> 8 & 31) == 0 && (R.vattr[i] >> 14 & 0xffff) == (off))
+    if (!UW_F4(0, 0) || !UW_F4(5, 16) || !UW_F4(8, 32) || R.vstream[0].stride != 48) return;
+#undef UW_F4
+    const Range *u = R.ubo[0];
+    if (!u[12].addr || !u[13].addr || u[12].size < 32 || u[12].size > sizeof g_uw_proj[0] || u[13].size < 32 || !R.vbuf[0].addr) return;
+    const float *o = P(u[12].addr), *w = P(u[13].addr);
+    float sy = o[5] < 0 ? -1.0f : 1.0f;
+    float H = fabsf(o[5]) > 0 ? 2.0f / fabsf(o[5]) : 0;
+    if (H < 721.0f || o[5] * o[7] >= 0 || fabsf(fabsf(o[7]) * H - 720.0f) > 0.5f) return;
+    uint64_t lo, hi;
+    if (!uw_vrange(m, indexed, &lo, &hi)) return;
+    if (hi <= lo || hi * 48 > R.vbuf[0].size || hi - lo > 65536) return;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    for (uint64_t i = lo; i < hi; i++) {
+        const float *v = (const float *)((const uint8_t *)P(R.vbuf[0].addr) + i * 48);
+        float x = w[0] * v[0] + w[1] * v[1] + w[2] * v[2] + w[3], y = w[4] * v[0] + w[5] * v[1] + w[6] * v[2] + w[7];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (uw_log_on()) {
+        static char seen[4096][128]; static int ns; char kk[128]; float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
+        for (uint64_t i = lo; i < hi; i++) { const float *t = (const float *)((const uint8_t *)P(R.vbuf[0].addr) + i * 48 + 16); if (t[0] < u0) u0 = t[0]; if (t[0] > u1) u1 = t[0]; if (t[1] < v0) v0 = t[1]; if (t[1] > v1) v1 = t[1]; }
+        snprintf(kk, sizeof kk, "vs#%d fs#%d x %.0f..%.0f y %.0f..%.0f uv %.3f..%.3f %.3f..%.3f vp %g,%g pass %dx%d", R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, x0, x1, y0, y1, u0, u1, v0, v1, R.viewport[1], R.viewport[3], R.pass_w, R.pass_h);
+        int f = 0; for (int i = 0; i < ns; i++) if (!strcmp(seen[i], kk)) { f = 1; break; }
+        if (!f && ns < 4096 && (y1 - y0 > 500 || y0 > 719.0f || y1 < 1.0f || fabsf(R.viewport[3] - H) > 0.5f)) { strcpy(seen[ns++], kk); printf("TALL2D f%lld %s\n", nvn_front_frame_next(), kk); }
+    }
+    static long long g_tall_bg_frame = -1;
+    static int g_tall_menu_bg = 0, g_tall_hud_seen = 0, g_tall_menu_prev = 0;
+    {
+        long long f = nvn_front_frame_next();
+        if (f != g_tall_bg_frame) {
+            g_tall_menu_prev = (g_tall_bg_frame >= 0 && f - g_tall_bg_frame <= 4) ? (g_tall_menu_bg && !g_tall_hud_seen) : 0;
+            g_tall_bg_frame = f;
+            g_tall_menu_bg = 0;
+            g_tall_hud_seen = 0;
+        }
+    }
+    int k = -1;
+    int onscreen = fabsf(R.viewport[3] - H) <= 0.5f && !(R.ncol && R.col[0].tex && fabsf((float)R.col[0].tex->b.height - H) > 0.5f);
+    if (onscreen && fabsf(w[3] - 45.0f) < 25.0f && fabsf(w[7] - 52.0f) < 25.0f && x0 >= 15.0f && x1 <= 400.0f && y0 >= 10.0f && y1 <= 110.0f)
+        g_tall_hud_seen = 1;
+    if (!onscreen) k = 1;
+    else if ((fabsf(y0 + y1 - 720.0f) < 40.0f && y1 - y0 > 650.0f && y1 - y0 < 780.0f && x1 - x0 > 1150.0f) ||
+             (fabsf(y0 + y1 - 720.0f) < 100.0f && y0 <= 10.0f && y1 >= 710.0f && y1 - y0 < H - 1.0f && x0 <= 10.0f && x1 >= 1270.0f)) {
+        if (x0 <= 10.0f && x1 >= 1270.0f) g_tall_menu_bg = 1;
+        k = 1;
+    } else if (fabsf(y0 + y1 - 720.0f) < 40.0f && y1 - y0 >= H - 1.0f && x0 <= 10.0f && x1 >= 1270.0f) {
+        g_tall_menu_bg = 1;
+        return;
+    } else if (y0 < 1.0f && y1 > H - 1.0f && x0 < 1.0f && x1 > 1279.0f) {
+        g_tall_menu_bg = 1;
+        k = 0;
+    } else {
+        if (!g_tall_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f)
+            g_tall_menu_bg = 1;
+        int tall_hud = !gfx_options()->hud_centre && (g_tall_hud_seen || (!g_tall_menu_bg && !g_tall_menu_prev));
+        int has_scr = hi - lo <= 64 && y1 - y0 > 1.0f && uw_has_screen_tex(1280);
+        if (tall_hud && !has_scr && y1 - y0 < 360.0f && y0 < 200.0f && y1 <= 320.0f) {
+            k = 0;
+        } else if (tall_hud && !has_scr && y1 - y0 < 360.0f && y0 >= 420.0f && y1 <= 740.0f) {
+            k = 3;
+            if (R.have_scissor && !(R.scissor[1] <= 0 && R.scissor[1] + R.scissor[3] >= (int)H)) {
+                memcpy(g_uw_sc_keep, R.scissor, sizeof g_uw_sc_keep); g_uw_sc_had = R.have_scissor; g_uw_sc = 1;
+                R.scissor[1] += (int)(H - 720.0f); R.dyn_dirty = 1;
+            }
+        }
+        if (k < 0) {
+            if (has_scr) {
+                int match = 1;
+                for (uint64_t i = lo; i < hi; i++) {
+                    const float *v = (const float *)((const uint8_t *)P(R.vbuf[0].addr) + i * 48);
+                    float vy = w[4] * v[0] + w[5] * v[1] + w[6] * v[2] + w[7];
+                    if (fabsf(v[5] - vy / H) > 0.01f) { match = 0; break; }
+                }
+                if (match) {
+                    float tmp[64 * 12];
+                    float dv = (H - 720.0f) * 0.5f / H;
+                    size_t nbytes = (size_t)(hi - lo) * 48;
+                    memcpy(tmp, (const uint8_t *)P(R.vbuf[0].addr) + lo * 48, nbytes);
+                    for (uint64_t i = 0; i < hi - lo; i++) tmp[i * 12 + 5] += dv;
+                    uw_write_cached(g_uw_vtx, tmp, nbytes);
+                    g_uw_vkeep = R.vbuf[0]; g_uw_von = 1; g_uw_vlo = (int64_t)lo;
+                    R.vbuf[0].addr = (uint64_t)(uintptr_t)g_uw_vtx; R.vbuf[0].size = nbytes;
+                }
+            }
+            int t = (int)((H - 720.0f) * 0.5f), scy = R.have_scissor ? R.scissor[1] : 0, sch = R.have_scissor ? R.scissor[3] : (int)H;
+            int is_add = (R.blend_on & 1) && R.blend[0][1] == 2 && (R.blend[0][4] == 0 || R.blend[0][4] == 1);
+            if (R.have_scissor && !(scy <= 0 && scy + sch >= (int)H)) scy += t;
+            else if ((y0 >= 0 && y1 <= 720.0f) || ((is_add || y1 - y0 >= 800.0f) && y0 < 700.0f && y1 > 20.0f)) return;
+            int a0 = scy > t ? scy : t, a1 = scy + sch < t + 720 ? scy + sch : t + 720;
+            memcpy(g_uw_sc_keep, R.scissor, sizeof g_uw_sc_keep); g_uw_sc_had = R.have_scissor; g_uw_sc = 1;
+            if (!R.have_scissor) { R.scissor[0] = 0; R.scissor[2] = 1280; }
+            R.scissor[1] = a0; R.scissor[3] = a1 > a0 ? a1 - a0 : 0; R.have_scissor = 1; R.dyn_dirty = 1;
+            return;
+        }
+    }
+    if (k == 1 && hi - lo <= 64 && onscreen) {
+        float v0 = 1e30f, v1 = -1e30f;
+        for (uint64_t i = lo; i < hi; i++) { float t = ((const float *)((const uint8_t *)P(R.vbuf[0].addr) + i * 48))[5]; if (t < v0) v0 = t; if (t > v1) v1 = t; }
+        if (fabsf((v1 - v0) - (y1 - y0) / H) < 0.01f) {
+            float tmp[64 * 12];
+            size_t nbytes = (size_t)(hi - lo) * 48;
+            memcpy(tmp, (const uint8_t *)P(R.vbuf[0].addr) + lo * 48, nbytes);
+            for (uint64_t i = 0; i < hi - lo; i++) tmp[i * 12 + 5] *= H / 720.0f;
+            uw_write_cached(g_uw_vtx, tmp, nbytes);
+            g_uw_vkeep = R.vbuf[0]; g_uw_von = 1; g_uw_vlo = (int64_t)lo;
+            R.vbuf[0].addr = (uint64_t)(uintptr_t)g_uw_vtx; R.vbuf[0].size = nbytes;
+        }
+    }
+    float tmp[64];
+    memcpy(tmp, o, (size_t)u[12].size);
+    tmp[4] = tmp[6] = 0;
+    tmp[5] = sy * 2.0f / (k == 1 ? 720.0f : H);
+    tmp[7] = k == 3 ? -sy * (1440.0f / H - 1.0f) : -sy;
+    uw_write_cached(g_uw_proj[k], tmp, (size_t)u[12].size);
+    g_uw_keep = R.ubo[0][12]; g_uw_on = 1 + 12;
+    R.ubo[0][12].addr = (uint64_t)(uintptr_t)g_uw_proj[k];
+}
 static void uw2d_begin(const Cmd *m, int indexed) {
-    if (g_rs_bw <= 1280 || !R.prog[0]) return;
+    if ((g_rs_bw <= 1280 && g_rs_bh <= 720) || !R.prog[0]) return;
     if (uw_fx_begin(m, indexed)) return;
     if (uw_3d_backdrop_begin(m, indexed)) return;
+    if (g_rs_bh > 720 && g_rs_bw <= 1280) { tall2d_begin(m, indexed); return; }
     if (R.nattr < 9) return;
 #define UW_F4(i, off) ((R.vattr[i] & 0xff) == 0x2e && (R.vattr[i] >> 8 & 31) == 0 && (R.vattr[i] >> 14 & 0xffff) == (off))
     if (!UW_F4(0, 0) || !UW_F4(5, 16) || !UW_F4(8, 32) || R.vstream[0].stride != 48) return;
@@ -5839,6 +6050,18 @@ static void uw2d_end(int ok) {
         ca.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; ca.colorAttachment = 0; ca.clearValue.color.float32[3] = 1.0f;
         cr[0].rect.extent.width = (uint32_t)side; cr[0].rect.extent.height = (uint32_t)R.pass_h; cr[0].layerCount = 1;
         cr[1] = cr[0]; cr[1].rect.offset.x = w - side;
+        vkCmdClearAttachments(R.cmd, 1, &ca, 2, cr);
+    }
+    if (g_uw_hbars > 0) {
+        float H = g_uw_hbars, sy = R.pass_rs ? R.pass_sy : 1.0f; g_uw_hbars = 0;
+        if (!ok || !R.in_pass || R.ncol < 1) return;
+        int bar = (int)((H - 720.0f) * 0.5f * sy + 0.5f), h = (int)(H * sy + 0.5f);
+        if (bar <= 0 || h > R.pass_h) return;
+        VkClearAttachment ca; VkClearRect cr[2];
+        memset(&ca, 0, sizeof ca); memset(cr, 0, sizeof cr);
+        ca.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; ca.colorAttachment = 0; ca.clearValue.color.float32[3] = 1.0f;
+        cr[0].rect.extent.width = (uint32_t)R.pass_w; cr[0].rect.extent.height = (uint32_t)bar; cr[0].layerCount = 1;
+        cr[1] = cr[0]; cr[1].rect.offset.y = h - bar;
         vkCmdClearAttachments(R.cmd, 1, &ca, 2, cr);
     }
 }
@@ -7672,8 +7895,10 @@ static void vkd_init(void) {
     wd_start();
     printf("nvn_vk: drawing part ready: %d command buffers in flight, stream ring %llu MB, %u memory types; debug checks %s\n", NSLOT, (unsigned long long)(R.ring_size >> 20), (unsigned)D.mp.memoryTypeCount, D.debug ? "on" : "off (MR_VK_DEBUG=1)");
     dump_init();                                   /* [Recomps#1] TEST ONLY: MR_VK_DUMPTEX */
-    if (RS_ON) printf("nvn_vk_scale: internal resolution scale %.3f (%s): screen-class targets are made at %d x %d instead of %d x %d (until the game's window says otherwise); fragment stages are another translation\n",
+    if (RS_SCREEN_ON) printf("nvn_vk_scale: internal resolution scale %.3f (%s): screen-class targets are made at %d x %d instead of %d x %d (until the game's window says otherwise); fragment stages are another translation\n",
                       (double)rs_scale(), getenv("MR_VK_SCALE") ? "MR_VK_SCALE" : "graphics.ini", (int)((float)g_rs_bw * rs_scale() + 0.5f), (int)((float)g_rs_bh * rs_scale() + 0.5f), g_rs_bw, g_rs_bh);
+    if (rs_shadow_scale() > 1.0f) printf("nvn_vk_scale: shadow resolution scale %.2f (%s): shadow maps scaled to %dx%d (clamped to maxImageDimension2D=%u)\n",
+                      (double)rs_shadow_scale(), getenv("MR_SHADOW_SCALE") ? "MR_SHADOW_SCALE" : "graphics.ini", (int)(1024.0f * rs_shadow_scale() + 0.5f), (int)(2048.0f * rs_shadow_scale() + 0.5f), (unsigned)V.props.limits.maxImageDimension2D);
     if (rs_scale() > 1.0f) {                       /* PR #8 review: above 1.0 the scaled targets take scale^2 times their memory; a failed allocation is fatal */
         VkDeviceSize heap = 0;
         for (uint32_t i = 0; i < D.mp.memoryHeapCount; i++) if ((D.mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && D.mp.memoryHeaps[i].size > heap) heap = D.mp.memoryHeaps[i].size;
@@ -7743,8 +7968,8 @@ static void vkd_shutdown(void) {
     if (RS_ON && g_rs_demoted) printf("nvn_vk_scale: %lld textures kept at the game's size: storage images and the depth levels made from them (g_rs_keep)\n", (long long)g_rs_demoted);      /* [moonriver] */
     if (RS_ON && g_rs_fine_draws) printf("nvn_vk_scale: %lld texture reads of the mist's draws given the scaled depth instead of the half-size one kept at the game's size (issue 126; MR_VK_MISTDEPTH=0 off)\n", (long long)g_rs_fine_draws);      /* [moonriver] */
     if (RS_ON && g_sf_draws) printf("nvn_vk_scale: %lld draws below 1.0 that store into kept images drawn again at the game's size (issue 147; MR_VK_STOREFULL=0 off)\n", (long long)g_sf_draws);      /* [moonriver] */
-    if (RS_ON) printf("nvn_vk_scale: resolution scale %.3f: %lld images made scaled, %lld fragment stages translated in this run for it (%lld of them read the pixel position, %lld fetch texels by integer position), %lld uploads into and %lld read-backs from a scaled image, %lld copies / blits touching one\n",
-                      (double)rs_scale(), (long long)g_rs_images, (long long)g_rs_stages, (long long)g_rs_fcs, (long long)g_rs_tf, (long long)g_rs_up, (long long)g_rs_down, (long long)g_rs_blits);
+    if (RS_ON) printf("nvn_vk_scale: resolution scale %.3f (shadow %.2f): %lld images made scaled, %lld fragment stages translated in this run for it (%lld of them read the pixel position, %lld fetch texels by integer position), %lld uploads into and %lld read-backs from a scaled image, %lld copies / blits touching one\n",
+                      (double)rs_scale(), (double)rs_shadow_scale(), (long long)g_rs_images, (long long)g_rs_stages, (long long)g_rs_fcs, (long long)g_rs_tf, (long long)g_rs_up, (long long)g_rs_down, (long long)g_rs_blits);
     if (RS_ON) printf("nvn_vk_scale: the scaled images made took %.0f MB of device memory in all\n", (double)g_rs_bytes / 1048576.0);      /* PR #8 review */
     if (g_rs_pre_queued) printf("nvn_vk_scale: scaled translations made ahead (for another scale or aspect ratio; MR_VK_RS_PREP=0 off): %lld made, %lld in the cache already, %lld not reached (of %lld fragment stages)\n",
                                 (long long)g_rs_pre_made, (long long)g_rs_pre_had, (long long)(g_rs_pre_queued - g_rs_pre_made - g_rs_pre_had), (long long)g_rs_pre_queued);      /* [moonriver] */

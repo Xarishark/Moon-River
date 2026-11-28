@@ -112,6 +112,8 @@ static const Row k_rows[] = {
     {"resolution_scale", "Internal resolution", "The size the game renders at (720p is the console's docked size). Applies when this panel closes.", "MR_VK_SCALE", "1.0", A_SCALE, 0,
      {"0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0"},
      {"360p", "540p", "720p", "900p", "1080p", "1440p", "1800p", "4K"}, 0},
+    {"shadow_scale", "Shadow resolution", "Shadow map resolution multiplier (1\xC3\x97 native, 2\xC3\x97 high, 4\xC3\x97 ultra). Higher values sharpen shadows at extra GPU and VRAM cost. Applies when this panel closes.", "MR_SHADOW_SCALE", "1", A_SCALE, 0,
+     {"1", "2", "4"}, {"1\xC3\x97 (Native)", "2\xC3\x97 (High)", "4\xC3\x97 (Ultra)"}, 0},
     {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS or FSR 4. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 900p). DLAA, DLSS and FSR 4 need your own DLLs beside moon-river-launcher.exe, else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
      {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance", "dlaa", "dlss_quality", "dlss_balanced", "dlss_performance", "dlss_ultra_performance",
       "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance"},
@@ -131,9 +133,11 @@ static const Row k_rows[] = {
      {"auto", "100", "150", "200", "250", "300", "400"}, {"Auto", "100 nits", "150 nits", "200 nits", "250 nits", "300 nits", "400 nits"}, 0},
     {"hdr_peak", "HDR peak", "How bright the scene's brightest parts get with HDR on: your monitor's peak brightness. Auto: what the desktop says (Linux), 1000 on Windows.", NULL, "auto", A_LIVE, 0,
      {"auto", "400", "600", "800", "1000", "1500", "2000", "4000"}, {"Auto", "400 nits", "600 nits", "800 nits", "1000 nits", "1500 nits", "2000 nits", "4000 nits"}, 0},
-    {"aspect", "Picture fit", "Keep shape: 16:9 with bars. Stretch: fills window. Wide: native 21:9 / 32:9 ultrawide (applies at next start).", NULL, "keep", A_LIVE, 0,
-     {"keep", "stretch", "wide"}, {"Keep shape", "Stretch", "Wide"}, 0},
-    {"hud_area", "HUD area", "Ultrawide only. Centered (16:9): keeps HUD in the middle 16:9 area. Full screen: moves corner HUD elements to the ultrawide edges.", NULL, "screen", A_LIVE, 0,
+    {"aspect", "Picture fit", "Keep shape: keeps aspect with bars. Stretch: fills window. Native: draws at monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+; applies at next start).", NULL, "keep", A_LIVE, 0,
+     {"keep", "stretch", "wide"}, {"Keep shape", "Stretch", "Native"}, 0},
+    {"aspect_ratio", "Aspect ratio", "The game's native aspect ratio. Auto matches your window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+. Applies at next start.", "RECOMPS_ASPECT", "16:9", A_RESTART, 0,
+     {"16:9", "auto", "16:10", "21:9", "32:9"}, {"16:9", "Auto", "16:10", "21:9", "32:9"}, 0},
+    {"hud_area", "HUD area", "Non-16:9 only. Centered (16:9): keeps HUD in the middle 16:9 area. Full screen: anchors HUD elements to the screen edges.", NULL, "screen", A_LIVE, 0,
      {"16:9", "screen"}, {"Centered (16:9)", "Full screen"}, 0},
     {"frame_time_overlay", "Performance overlay", "Shows FPS and average frame time of the last second at the top right of the picture.", NULL, "off", A_LIVE, 0,
      {"off", "on"}, {"Off", "On"}, 0},
@@ -343,7 +347,7 @@ static void menu_init(void) {                              /* the first opening:
         g_shown[i] = !r->optional || have;
         if ((g_cur[i] = find_val(i, v)) < 0) snprintf(g_raw[i], sizeof g_raw[i], "%s", v);
         g_start[i] = g_cur[i];
-        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale")) ? 2 : 0;
+        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "shadow_scale")) ? 2 : 0;
     }
     binds_load();
     if (!row_on(g_sel)) page_go(0, 0);

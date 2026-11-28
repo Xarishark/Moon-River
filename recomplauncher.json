@@ -153,18 +153,40 @@
       "defaults": { "resolution_scale": "1.0" }
     },
     {
-      "id": "aspect", "label": "Aspect ratio", "group": "Graphics",
-      "help": "Keep 16:9 with bars, stretch to fill, or native Wide (21:9 / 32:9).",
+      "id": "shadow_scale", "label": "Shadow resolution", "group": "Graphics",
+      "help": "Shadow map multiplier (1x native, 2x high, 4x ultra). Higher values sharpen shadows at extra GPU and VRAM cost.",
+      "choices": [
+        { "label": "1x (Native)", "set": { "shadow_scale": "1" } },
+        { "label": "2x (High)", "set": { "shadow_scale": "2" } },
+        { "label": "4x (Ultra)", "set": { "shadow_scale": "4" } }
+      ],
+      "defaults": { "shadow_scale": "1" }
+    },
+    {
+      "id": "aspect", "label": "Picture fit", "group": "Graphics",
+      "help": "Keep aspect with bars, stretch to fill, or native monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+).",
       "choices": [
         { "label": "Fixed 16:9", "set": { "aspect": "keep" } },
         { "label": "Stretch", "set": { "aspect": "stretch" } },
-        { "label": "Wide", "set": { "aspect": "wide" } }
+        { "label": "Native", "set": { "aspect": "wide" } }
       ],
       "defaults": { "aspect": "keep" }
     },
     {
+      "id": "aspect_ratio", "label": "Aspect ratio", "group": "Graphics",
+      "help": "Auto matches the window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+.",
+      "choices": [
+        { "label": "16:9", "set": { "aspect_ratio": "16:9" } },
+        { "label": "Auto", "set": { "aspect_ratio": "auto" } },
+        { "label": "16:10", "set": { "aspect_ratio": "16:10" } },
+        { "label": "21:9", "set": { "aspect_ratio": "21:9" } },
+        { "label": "32:9", "set": { "aspect_ratio": "32:9" } }
+      ],
+      "defaults": { "aspect_ratio": "16:9" }
+    },
+    {
       "id": "hud_area", "label": "HUD area", "group": "Graphics",
-      "help": "Ultrawide only: keep the HUD centered in 16:9 or span the full wide screen.",
+      "help": "Non-16:9 only: keep the HUD centered in 16:9 or anchor to the full screen edges.",
       "choices": [
         { "label": "Full screen", "set": { "hud_area": "screen" } },
         { "label": "Centered (16:9)", "set": { "hud_area": "16:9" } }
