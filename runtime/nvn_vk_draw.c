@@ -5763,9 +5763,32 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
     return 1;
 }
+/* Full-screen 2D quads on tall (e.g. 16:10) screens: only stretch GPU-written screen captures
+ * (whose V coordinates are rescaled 1:1 below) and tiny solid/gradient fade textures (<= 32x32,
+ * such as 4x4 full-screen dimmers/fades). Full-screen pre-authored UI artwork plates (e.g. the
+ * 2048x2048 character menu book circle/handwriting layer) stay centered 1:1 so circles and UI
+ * elements are never stretched vertically into ovals or misaligned with other centered layers. */
+static int tall_stretch_tex_ok(void) {
+    if (uw_has_screen_tex(1280)) return 1;
+    VStage *fs = R.prog[1] ? (VStage *)R.prog[1]->st[1].vk : NULL;
+    Tex *t = NULL; View v; SamplerParams sp;
+    if (fs && fs->nsmp > 0) {
+        for (int i = 0; i < fs->nsmp; i++) {
+            unsigned u = fs->smp[i].unit;
+            if (u < 32 && (tex_lookup(1, u, &t, &v, &sp) & 1) && t && !t->dead &&
+                (t->b.width > 32 || t->b.height > 32))
+                return 0;
+        }
+        return 1;
+    }
+    if ((tex_lookup(1, 0, &t, &v, &sp) & 1) && t && !t->dead &&
+        (t->b.width > 32 || t->b.height > 32))
+        return 0;
+    return 1;
+}
 /* Tall screens narrower than 16:9 (16:10 Steam Deck 1280x800, 4:3 1280x960): mirror of uw2d_begin on the Y axis.
- * 2D layout is 1280x720 centered vertically by post_lift's UW_CENTRE_LAB; full-screen backdrops stretch vertically,
- * HUD top/bottom elements anchor to the screen edges when hud_area = screen, and menus stay centered in 16:9. */
+ * 2D layout is 1280x720 centered vertically by post_lift's UW_CENTRE_LAB; full-screen fades and screen captures
+ * fill the full height, HUD top/bottom elements anchor to the screen edges when hud_area = screen, and menus stay centered in 16:9. */
 static void tall2d_begin(const Cmd *m, int indexed) {
     if (R.nattr < 9) return;
 #define UW_F4(i, off) ((R.vattr[i] & 0xff) == 0x2e && (R.vattr[i] >> 8 & 31) == 0 && (R.vattr[i] >> 14 & 0xffff) == (off))
@@ -5787,9 +5810,10 @@ static void tall2d_begin(const Cmd *m, int indexed) {
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (uw_log_on()) {
-        static char seen[4096][128]; static int ns; char kk[128]; float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
+        static char seen[4096][160]; static int ns; char kk[160]; float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
         for (uint64_t i = lo; i < hi; i++) { const float *t = (const float *)((const uint8_t *)P(R.vbuf[0].addr) + i * 48 + 16); if (t[0] < u0) u0 = t[0]; if (t[0] > u1) u1 = t[0]; if (t[1] < v0) v0 = t[1]; if (t[1] > v1) v1 = t[1]; }
-        snprintf(kk, sizeof kk, "vs#%d fs#%d x %.0f..%.0f y %.0f..%.0f uv %.3f..%.3f %.3f..%.3f vp %g,%g pass %dx%d", R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, x0, x1, y0, y1, u0, u1, v0, v1, R.viewport[1], R.viewport[3], R.pass_w, R.pass_h);
+        Tex *lt = NULL; View lv; SamplerParams lsp; int has_t0 = (tex_lookup(1, 0, &lt, &lv, &lsp) & 1) && lt && !lt->dead;
+        snprintf(kk, sizeof kk, "vs#%d fs#%d x %.0f..%.0f y %.0f..%.0f uv %.3f..%.3f %.3f..%.3f vp %g,%g pass %dx%d t0 %dx%d(g%d)", R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, x0, x1, y0, y1, u0, u1, v0, v1, R.viewport[1], R.viewport[3], R.pass_w, R.pass_h, has_t0 ? lt->b.width : 0, has_t0 ? lt->b.height : 0, has_t0 ? lt->gpu_written : 0);
         int f = 0; for (int i = 0; i < ns; i++) if (!strcmp(seen[i], kk)) { f = 1; break; }
         if (!f && ns < 4096 && (y1 - y0 > 500 || y0 > 719.0f || y1 < 1.0f || fabsf(R.viewport[3] - H) > 0.5f)) { strcpy(seen[ns++], kk); printf("TALL2D f%lld %s\n", nvn_front_frame_next(), kk); }
     }
@@ -5808,9 +5832,10 @@ static void tall2d_begin(const Cmd *m, int indexed) {
     int onscreen = fabsf(R.viewport[3] - H) <= 0.5f && !(R.ncol && R.col[0].tex && fabsf((float)R.col[0].tex->b.height - H) > 0.5f);
     if (onscreen && fabsf(w[3] - 45.0f) < 25.0f && fabsf(w[7] - 52.0f) < 25.0f && x0 >= 15.0f && x1 <= 400.0f && y0 >= 10.0f && y1 <= 110.0f)
         g_tall_hud_seen = 1;
+    int full_16_9 = (fabsf(y0 + y1 - 720.0f) < 40.0f && y1 - y0 > 650.0f && y1 - y0 < 780.0f && x1 - x0 > 1150.0f) ||
+                    (fabsf(y0 + y1 - 720.0f) < 100.0f && y0 <= 10.0f && y1 >= 710.0f && y1 - y0 < H - 1.0f && x0 <= 10.0f && x1 >= 1270.0f);
     if (!onscreen) k = 1;
-    else if ((fabsf(y0 + y1 - 720.0f) < 40.0f && y1 - y0 > 650.0f && y1 - y0 < 780.0f && x1 - x0 > 1150.0f) ||
-             (fabsf(y0 + y1 - 720.0f) < 100.0f && y0 <= 10.0f && y1 >= 710.0f && y1 - y0 < H - 1.0f && x0 <= 10.0f && x1 >= 1270.0f)) {
+    else if (full_16_9 && tall_stretch_tex_ok()) {
         if (x0 <= 10.0f && x1 >= 1270.0f) g_tall_menu_bg = 1;
         k = 1;
     } else if (fabsf(y0 + y1 - 720.0f) < 40.0f && y1 - y0 >= H - 1.0f && x0 <= 10.0f && x1 >= 1270.0f) {
@@ -5820,7 +5845,9 @@ static void tall2d_begin(const Cmd *m, int indexed) {
         g_tall_menu_bg = 1;
         k = 0;
     } else {
-        if (!g_tall_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f)
+        if (full_16_9 && x0 <= 10.0f && x1 >= 1270.0f)
+            g_tall_menu_bg = 1;
+        else if (!g_tall_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f)
             g_tall_menu_bg = 1;
         int tall_hud = !gfx_options()->hud_centre && (g_tall_hud_seen || (!g_tall_menu_bg && !g_tall_menu_prev));
         int has_scr = hi - lo <= 64 && y1 - y0 > 1.0f && uw_has_screen_tex(1280);
