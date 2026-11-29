@@ -146,6 +146,10 @@ int main(int argc, char **argv) {
     assert(strstr(s, "resolution_scale = 1.0\r\naspect = stretch\r\n") && strstr(s, "mystery = 7\r\n"));
     free(s);
     assert(gfx_option_set("resolution_scale", "2.4") && gfx_options()->scale == 2.4f);
+    assert(gfx_options()->cutscene_fps == 30 && !strcmp(getenv("MR_CUTSCENE_FPS"), "30"));
+    assert(gfx_option_set("cutscene_fps", "60") && gfx_options()->cutscene_fps == 60 && !strcmp(getenv("MR_CUTSCENE_FPS"), "60"));
+    assert(gfx_option_set("cutscene_fps", "30") && gfx_options()->cutscene_fps == 30 && !strcmp(getenv("MR_CUTSCENE_FPS"), "30"));
+    { int cf = row_of("cutscene_fps"); assert(cf >= 0 && row_count(cf) == 2 && !strcmp(k_rows[cf].val[0], "30") && !strcmp(k_rows[cf].val[1], "60")); }
     spit(ini, "window = windowed\nwidth = 1280\nheight = 720\nvsync = auto\nresolution_scale = 1.5\nanisotropic_filtering = 8\n");      /* LF file */
     assert(gfx_option_set("width", "1920") && gfx_option_set("height", "1080") && gfx_options()->width == 1920 && gfx_options()->height == 1080);
     s = slurp(ini);

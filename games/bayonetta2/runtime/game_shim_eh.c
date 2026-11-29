@@ -704,21 +704,56 @@ int recomps_slowmo_align(Ctx *c) {
     return 0;
 }
 
-/* Movie timeout above 60 fps (B2recomp issue #63 / PR #65). The game's movie player 0x7100b75dc0
- * sets a float timeout of (length_s + 1.5) * 30 ([0x710186d000 + 2248] + 4) and subtracts 1.0
- * each update (0x7100b76284); at 0 it ends the movie. During a movie the game asks for 30 fps
- * (bit 37 of [0x71018668e0] + 4), which is ignored above 60 fps, cutting movies off at ~1/4 length
- * at 120 fps. Scale the decrement by step / k (k = 2 while 30 fps is requested, else 1).
- * RECOMPS_MOVIE_FIX=0 restores the game's own. */
+/* Native 60 fps real-time cutscenes without unlocking frame_rate above 60 (issue #31).
+ * Real-time 3D cutscenes call f_71007b4788(1) from f_7100e260e0 when hdr[112]/hdr[113] == 2,
+ * setting bit 37 of [0x71018668e0] (+4 bit 5) so the main loop switches to present interval 2
+ * (30 fps) and fixed step 2.0; f_7100e26d48 calls f_71007b4788(0) on exit. Pre-rendered .usm
+ * movies (f_71008977bc) write bit 37 directly and keep their native 30 fps. With cutscene_fps=60
+ * (MR_CUTSCENE_FPS=60) and !recomps_uncap_on(), keep bit 37 clear so cutscenes stay in Bayonetta 2's
+ * own 60 fps mode (interval 1, real-time step 1.0, f_71007b47c0() == 1). */
+static int g_cutscene_want_30;
+
+static int recomps_cutscene_60_on(void) {
+    if (recomps_uncap_on()) return 0;
+    const char *e = getenv("MR_CUTSCENE_FPS");
+    return e && atoi(e) == 60;
+}
+
+void recomps_cutscene_fps_set(Ctx *c) {
+    uint32_t v = (uint32_t)c->x[0];
+    if (v == 1u) {
+        g_cutscene_want_30 = 1;
+        if (recomps_cutscene_60_on()) c->x[0] = 0;
+    } else if (v == 0u) {
+        g_cutscene_want_30 = 0;
+    }
+}
+
+void recomps_cutscene_fps_sync(void) {
+    if (!g_cutscene_want_30 || recomps_uncap_on()) return;
+    uint64_t p_flag = rd64(0x71018668e0ULL);
+    if (!p_flag) return;
+    uint32_t f = rd32(p_flag + 4ULL);
+    int want_60 = recomps_cutscene_60_on();
+    if (want_60 && (f & 0x20u)) wr32(p_flag + 4ULL, f & ~0x20u);
+    else if (!want_60 && !(f & 0x20u)) wr32(p_flag + 4ULL, f | 0x20u);
+}
+
+/* Movie timeout above 60 fps (B2recomp issue #63 / PR #65) and with cutscene_fps=60. The game's
+ * movie player 0x7100b75dc0 sets a float timeout of (length_s + 1.5) * 30 ([0x710186d000 + 2248] + 4)
+ * and subtracts 1.0 each update (0x7100b76284); at 0 it ends the movie. During a movie the game asks
+ * for 30 fps (bit 37 of [0x71018668e0] + 4), which is ignored above 60 fps (or suppressed when a movie
+ * runs inside a cutscene with cutscene_fps=60), cutting movies off early. Scale the decrement by
+ * step / k (k = 2 while 30 fps is requested, else 1). RECOMPS_MOVIE_FIX=0 restores the game's own. */
 int recomps_movie_fix_on(void) {
-    static int v = -1;
-    if (v < 0) { const char *e = getenv("RECOMPS_MOVIE_FIX"); v = recomps_uncap_on() && (!e || atoi(e)); }
-    return v;
+    static int env = -1;
+    if (env < 0) { const char *e = getenv("RECOMPS_MOVIE_FIX"); env = !e || atoi(e); }
+    return env && (recomps_uncap_on() || (g_cutscene_want_30 && recomps_cutscene_60_on()));
 }
 void recomps_movie_timeout_step(Ctx *c) {
     uint64_t p_flag = rd64(0x71018668e0ULL), p_clk = rd64(0x7101867708ULL);
     if (!p_flag || !p_clk) return;
-    float k = (rd32(p_flag + 4) >> 5 & 1) ? 2.0f : 1.0f;
+    float k = ((rd32(p_flag + 4) >> 5 & 1) || g_cutscene_want_30) ? 2.0f : 1.0f;
     float s = recomps_uncap_f(p_clk + 200);
     if (s > 0.0f) c->v[1].f[0] = c->v[1].f[0] * s / k;
 }

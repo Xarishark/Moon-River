@@ -42,6 +42,7 @@ typedef struct {
     int wide_height;        /* [moonriver] aspect = wide: the game's render height on a taller monitor such as 16:10 (0 = 720) */
     float shadow_scale;     /* [moonriver] shadow_scale = 1 .. 4 (default 1.0): Bayonetta 2's 1024x2048 shadow map multiplier (Vulkan; env MR_SHADOW_SCALE wins) */
     char language[16];      /* [moonriver] language = auto ("") or a language code (en-US, fr, ...); env MR_LANGUAGE wins (nnmisc.c) */
+    int cutscene_fps;       /* [moonriver] cutscene_fps = 30 (default) | 60: real-time cutscenes in Bayonetta 2's 60 fps mode (game_shim_eh.c via MR_CUTSCENE_FPS) */
 } GfxOptions;
 const GfxOptions *gfx_options(void);      /* any thread; read once (the file is written with defaults when it does not exist) */
 int gfx_pace_rate(void);                  /* [Recomps#1] the rate display.c paces the game at: frame_rate (30 .. 960; MR_PACE_120=0 above 60: 60) */

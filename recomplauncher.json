@@ -107,6 +107,15 @@
       "defaults": { "frame_rate": "60" }
     },
     {
+      "id": "cutscene_fps", "label": "Cutscene frame rate", "group": "Display",
+      "help": "30 fps is the console's. 60 fps keeps real-time cutscenes at 60 without unlocking frame rate.",
+      "choices": [
+        { "label": "30 fps", "set": { "cutscene_fps": "30" } },
+        { "label": "60 fps", "set": { "cutscene_fps": "60" } }
+      ],
+      "defaults": { "cutscene_fps": "30" }
+    },
+    {
       "id": "frame_time_overlay", "label": "Performance overlay", "group": "Display",
       "help": "Frame rate and frame time at the top right of the picture.",
       "choices": [
