@@ -289,6 +289,43 @@ int main(int argc, char **argv) {
     assert(pcmenu_gate(1, 1u << 10) == 1);                 /* player 1's release does not free player 2 */
     assert(pcmenu_gate(1, 0) == 0 && pcmenu_gate(1, 1u << 10) == 0);      /* let go, then a new press reaches the game */
     assert(pcmenu_gate(0, 1u << 0) == 0);
+    /* performance overlay (kind 2, issue #26): renders opaque top-right pixels, updates on 1 Hz text & resize, no ghosting */
+    {
+        int r[4], r2[4];
+        unsigned g1 = 0, g2 = 0, g3 = 0;
+        assert(pcmenu_kind() == 0 && !pcmenu_panel_size(1280, 720, r, &g1));
+        assert(gfx_option_set("frame_time_overlay", "on") && gfx_options()->overlay == 1);
+        assert(pcmenu_kind() == 0);                        /* still 0 until display.c reports the first second */
+        pcmenu_perf(60, 16.67);
+        assert(pcmenu_kind() == 2);
+        assert(pcmenu_panel_size(1280, 720, r, &g1) == 2);
+        assert(r[0] > 0 && r[1] > 0 && r[2] > 0 && r[3] > 0 && r[0] + r[2] <= 1280 && r[1] + r[3] <= 720);
+        uint8_t *px = malloc((size_t)r[2] * r[3] * 4);
+        assert(px != NULL);
+        pcmenu_panel_read(px, r[2], r[3]);
+        /* every pixel must have opaque alpha (255) and interior background pixels must match C_SKY0 cleanly */
+        int bright = 0;
+        for (int i = 0; i < r[2] * r[3]; i++) {
+            assert(px[i * 4 + 3] == 255);
+            if (px[i * 4 + 0] > 180 && px[i * 4 + 1] > 180 && px[i * 4 + 2] > 180) bright++;
+        }
+        assert(bright > 20);                               /* text glyphs actually rendered */
+        assert(px[((size_t)2 * r[2] + 1) * 4 + 0] == C_SKY0.b && px[((size_t)2 * r[2] + 1) * 4 + 1] == C_SKY0.g && px[((size_t)2 * r[2] + 1) * 4 + 2] == C_SKY0.r);
+        /* poison g_px and redraw with updated text: no uninitialized/previous-frame bleed */
+        memset(g_px, 0xAA, (size_t)g_pw * g_ph * 4);
+        pcmenu_perf(59, 16.95);
+        assert(pcmenu_panel_size(1280, 720, r2, &g2) == 2 && g2 != g1);
+        uint8_t *px2 = malloc((size_t)r2[2] * r2[3] * 4);
+        assert(px2 != NULL);
+        pcmenu_panel_read(px2, r2[2], r2[3]);
+        assert(px2[((size_t)2 * r2[2] + 1) * 4 + 0] == C_SKY0.b && px2[((size_t)2 * r2[2] + 1) * 4 + 1] == C_SKY0.g && px2[((size_t)2 * r2[2] + 1) * 4 + 2] == C_SKY0.r && px2[((size_t)2 * r2[2] + 1) * 4 + 3] == 255);
+        { char ppath[300]; snprintf(ppath, sizeof ppath, "%s/pcmenu_perf_1280x720.bmp", dir); save_bmp(ppath, px2, r2[2], r2[3]); }
+        /* resize repositions to top-right of new window size and bumps gen */
+        assert(pcmenu_panel_size(1920, 1080, r2, &g3) == 2 && g3 != g2 && r2[0] > r[0] && r2[0] + r2[2] <= 1920);
+        free(px); free(px2);
+        assert(gfx_option_set("frame_time_overlay", "off") && gfx_options()->overlay == 0);
+        assert(pcmenu_kind() == 0 && !pcmenu_panel_size(1920, 1080, r2, &g3));
+    }
     /* a new version over a player's file: its comments and keys, the player's values and keys, the old file kept */
     char old[320], bak[330];
     snprintf(old, sizeof old, "%s/graphics_old.ini", dir); snprintf(bak, sizeof bak, "%s.bak", old);

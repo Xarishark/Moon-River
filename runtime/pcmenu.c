@@ -1588,11 +1588,11 @@ void pcmenu_perf(int fps, double ms) {
 static int perf_on(void) { return g_perf[0] && gfx_options()->overlay; }
 static void draw_perf(int W, int H) {
     float s = scale_of(W, H), px = 17 * s;
-    int pad = (int)(8 * s), w = (int)text_w(&g_f_head, g_perf, px, 0) + 2 * pad, h = (int)(26 * s);
+    int pad = (int)(8 * s), w = (int)ceilf(text_w(&g_f_head, g_perf, px, 0)) + 2 * pad, h = (int)(26 * s);
     alloc_panel(w, h);
     if (!g_px) return;
     g_rect[0] = W - w - pad; g_rect[1] = pad; g_rect[2] = w; g_rect[3] = h;
-    rect(0, 0, w, h, C_SKY0, 0.88f);
+    rect(0, 0, w, h, C_SKY0, 1.0f);
     rect(0, 0, w, 1, C_CYAN, 0.45f);
     rect(0, h - 1, w, 1, C_CYAN, 0.45f);
     text(&g_f_head, (float)pad, (int)(h * 0.72f), g_perf, px, C_ICE, 0);
@@ -1606,9 +1606,9 @@ int pcmenu_visible(void) { return pcmenu_kind() != 0; }
 int pcmenu_panel_size(int W, int H, int r[4], unsigned *gen) {
     static int drawn_kind = -1;
     static ULONGLONG drawn_at;
-    int kind = pcmenu_kind();
-    if (!kind) return 0;
     AcquireSRWLockExclusive(&g_lock);
+    int kind = pcmenu_kind();
+    if (!kind) { ReleaseSRWLockExclusive(&g_lock); return 0; }
     static ULONGLONG took = 33;
     ULONGLONG now = GetTickCount64();
     int turn = !g_gpu && (kind == 1 || kind == 3) && now - drawn_at >= (took > 33 ? took : 33);
@@ -1618,8 +1618,9 @@ int pcmenu_panel_size(int W, int H, int r[4], unsigned *gen) {
         took = GetTickCount64() - now;
     }
     memcpy(r, g_rect, sizeof g_rect); *gen = g_gen;
+    int ok = g_px != NULL ? kind : 0;
     ReleaseSRWLockExclusive(&g_lock);
-    return g_px != NULL;
+    return ok;
 }
 void pcmenu_panel_read(void *dst, int w, int h) {
     AcquireSRWLockExclusive(&g_lock);
