@@ -139,6 +139,12 @@ static const char *const k_default_ini =
 ";   slow motion follow game time.\r\n"
 "frame_rate = 60\r\n"
 "\r\n"
+"; cutscene_fps = 30 | 60\r\n"
+";   30: real-time cutscenes run at 30 fps, as on the console.\r\n"
+";   60: real-time cutscenes stay in the game's 60 fps mode without unlocking frame_rate above 60 (pre-rendered movies keep 30).\r\n"
+";   Applies while the game runs.\r\n"
+"cutscene_fps = 30\r\n"
+"\r\n"
 "; model_lod = game | highest\r\n"
 ";   game: models lose detail with distance and far ones disappear, as on the console. highest: every model with detail\r\n"
 ";   levels stays at its finest and stays drawn far away; weaker GPUs may lose frame rate. Applies while the game runs.\r\n"
@@ -309,7 +315,8 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "language")) { if (_stricmp(val, "auto")) snprintf(o->language, sizeof o->language, "%s", val); else o->language[0] = 0; }
         else if (!_stricmp(key, "resolution_scale")) { float v = (float)atof(val); if (v > 0) o->scale = v; }
         else if (!_stricmp(key, "shadow_scale")) { float v = (float)atof(val); o->shadow_scale = v < 1.0f ? 1.0f : v > 4.0f ? 4.0f : v; }
-        else if (!_stricmp(key, "anisotropic_filtering") || !_stricmp(key, "texture_lod_bias") || !_stricmp(key, "cutscene_fps")) { }      /* [moonriver] keys of older files: not used any more */
+        else if (!_stricmp(key, "anisotropic_filtering") || !_stricmp(key, "texture_lod_bias")) { }      /* [moonriver] keys of older files: not used any more */
+        else if (!_stricmp(key, "cutscene_fps")) { int v = atoi(val); o->cutscene_fps = v == 60 ? 60 : 30; }      /* [moonriver] issue 31 */
         else if (!_stricmp(key, "frame_time_overlay")) o->overlay = !_stricmp(val, "on") || !strcmp(val, "1");
         else if (!_stricmp(key, "profile")) o->profile = !_stricmp(val, "low");
         else if (!_stricmp(key, "shader_wait")) o->shader_skip = !_stricmp(val, "skip");
@@ -415,6 +422,13 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     }
     if (!getenv("MR_MODEL_LOD")) _putenv_s("MR_MODEL_LOD", o->model_lod_high ? "highest" : "game");      /* [moonriver] read by the game library */
     else o->model_lod_high = !_stricmp(getenv("MR_MODEL_LOD"), "highest");
+    {   /* [moonriver] cutscene_fps: the game library (game_shim_eh.c) reads MR_CUTSCENE_FPS; a set variable (test runs) wins */
+        const char *e = getenv("MR_CUTSCENE_FPS");
+        if (e) o->cutscene_fps = atoi(e) == 60 ? 60 : 30;
+        else { if (!o->cutscene_fps) o->cutscene_fps = 30; _putenv_s("MR_CUTSCENE_FPS", o->cutscene_fps == 60 ? "60" : "30"); }
+        if (!arg) printf("graphics options: cutscene_fps=%d (%s)%s\n", o->cutscene_fps, e ? "MR_CUTSCENE_FPS" : "graphics.ini",
+                         o->cutscene_fps == 60 ? ": real-time cutscenes stay in the game's 60 fps mode (pre-rendered movies keep 30)" : ": real-time cutscenes at 30, as on the console");
+    }
     /* [moonriver] aspect_ratio: the game library and the renderer read RECOMPS_ASPECT; a set variable (test runs) wins */
     if (o->aspect_ratio > 0.0f && !getenv("RECOMPS_ASPECT")) { char n[32]; snprintf(n, sizeof n, "%.6f", o->aspect_ratio); _putenv_s("RECOMPS_ASPECT", n); }
     if (o->hud_centre && !getenv("RECOMPS_HUD_CENTRE")) _putenv_s("RECOMPS_HUD_CENTRE", "1");
@@ -609,11 +623,12 @@ int gfx_option_set(const char *key, const char *val) {
     free(b);
     if (fclose(f) || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp); printf("graphics options: %s = %s NOT written to %s\n", key, val, path); return 0; }
     if (!_stricmp(key, "model_lod")) _putenv_s("MR_MODEL_LOD", val);
+    if (!_stricmp(key, "cutscene_fps")) _putenv_s("MR_CUTSCENE_FPS", atoi(val) == 60 ? "60" : "30");
     GfxOptions t;
     opt_load(NULL, &t, NULL);
     /* the keys that apply while the game runs (each is acted on by pcmenu.c); a key added later that applies live: one line here */
     g_opt.window_mode = t.window_mode; g_opt.width = t.width; g_opt.height = t.height;
-    g_opt.present = t.present; g_opt.aniso = t.aniso; g_opt.aspect_stretch = t.aspect_stretch;
+    g_opt.present = t.present; g_opt.aniso = t.aniso; g_opt.aspect_stretch = t.aspect_stretch; g_opt.cutscene_fps = t.cutscene_fps;
     g_opt.overlay = t.overlay;
     g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre;
     g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.upscaler = t.upscaler;

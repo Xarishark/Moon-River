@@ -104,6 +104,8 @@ const std::vector<SettingDef>& setting_defs()
 			{{"1280x720", "1280 × 720"}, {"1600x900", "1600 × 900"}, {"1920x1080", "1920 × 1080"}, {"2560x1440", "2560 × 1440"}, {"3840x2160", "3840 × 2160"}}, 0},
 		{"frame_rate", "Frame rate", "60 is the console's. Below 60 caps cleanly; above 60 is experimental.",
 			{{"30", "30 fps"}, {"40", "40 fps"}, {"60", "60 fps"}, {"90", "90 fps"}, {"120", "120 fps"}, {"144", "144 fps"}, {"165", "165 fps"}, {"240", "240 fps"}}, 0, "60"},
+		{"cutscene_fps", "Cutscene frame rate", "30 fps is the console's. 60 fps keeps real-time cutscenes at 60 without unlocking frame rate.",
+			{{"30", "30 fps"}, {"60", "60 fps"}}, 0, "30"},
 		{"vsync", "Vertical sync", "Auto locks to a 60, 120 or 240 Hz display.",
 			{{"auto", "Auto"}, {"display", "Display"}, {"clock", "Clock"}, {"off", "Off"}, {"on", "On"}, {"mailbox", "Mailbox"}}, 0},
 		{"frame_time_overlay", "Performance overlay", "Frame rate and frame time at the top right of the picture.", {{"off", "Off"}, {"on", "On"}}, 0},

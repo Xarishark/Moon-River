@@ -42,6 +42,8 @@ void recomps_slowmo_timer(Ctx *c);
 int recomps_slowmo_align(Ctx *c);
 int recomps_movie_fix_on(void);
 void recomps_movie_timeout_step(Ctx *c);
+void recomps_cutscene_fps_set(Ctx *c);
+void recomps_cutscene_fps_sync(void);
 unsigned recomps_uw_width(void);
 unsigned recomps_uw_height(void);
 void recomps_vert_plus_fov(Ctx *c, int frustum);
@@ -815,10 +817,10 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         replace_once(
             ls,
             "L_7100dd1e30: {  uint64_t a = c->x[19] + 208ULL; wr64(a, c->x[20]);  }",
-            "L_7100dd1e30: {  uint64_t a = c->x[19] + 208ULL; wr64(a, c->x[20]);  }\nif (recomps_uncap_on()) recomps_uncap_tick(c, recomps_uncap_f(c->x[19] + 200));\nrecomps_ach_tick(c);",
+            "L_7100dd1e30: {  uint64_t a = c->x[19] + 208ULL; wr64(a, c->x[20]);  }\nif (recomps_uncap_on()) recomps_uncap_tick(c, recomps_uncap_f(c->x[19] + 200));\nrecomps_cutscene_fps_sync();\nrecomps_ach_tick(c);",
         )?;
     }
-    // 3b. Present (0x7100ed6ca4) & 30 fps flag (0x7100dc4f4c)
+    // 3b. Present (0x7100ed6ca4), 30 fps flag (0x7100dc4f4c), and cutscene 30 fps setter (0x71007b4788)
     {
         let fname = file_of("7100ed6ca4")?;
         load_file(&fname, &mut modified)?;
@@ -830,6 +832,12 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         load_file(&fname, &mut modified)?;
         let ls = modified.get_mut(&fname).unwrap();
         replace_once(ls, "L_7100dc4f60: {", "if (recomps_uncap_on()) c->x[8] = 0;\nL_7100dc4f60: {")?;
+    }
+    {
+        let fname = file_of("71007b4788")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        replace_once(ls, "L_71007b4788: (", "recomps_cutscene_fps_set(c);\nL_71007b4788: (")?;
     }
     // 3c. Cinematic shot hold (Finding 129)
     {
@@ -1523,6 +1531,26 @@ mod tests {
         )
         .unwrap();
         assert!(lines[2].starts_with("if (recomps_movie_fix_on()) recomps_movie_timeout_step(c);\nL_7100b76288: {"));
+    }
+
+    #[test]
+    fn cutscene_fps_hook_inserts_before_label() {
+        let mut lines: Vec<String> = vec![
+            "void f_71007b4788(Ctx *c) {",
+            "  c->fn = 0x71007b4788ULL;",
+            "L_71007b4788: (void)(adds32(c, (uint32_t)c->x[0], ~(uint32_t)1ULL, 1));",
+            "}",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        replace_once(
+            &mut lines,
+            "L_71007b4788: (",
+            "recomps_cutscene_fps_set(c);\nL_71007b4788: (",
+        )
+        .unwrap();
+        assert!(lines[2].starts_with("recomps_cutscene_fps_set(c);\nL_71007b4788: ("));
     }
 
     #[test]

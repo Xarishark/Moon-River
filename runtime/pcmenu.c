@@ -107,6 +107,8 @@ static const Row k_rows[] = {
      {"1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"}, {"1280 \xC3\x97 720", "1600 \xC3\x97 900", "1920 \xC3\x97 1080", "2560 \xC3\x97 1440", "3840 \xC3\x97 2160"}, 0},
     {"frame_rate", "Frame rate", "Target frame rate (30 to 960 in graphics.ini), keeping real time down to 15 fps. Below 60 caps cleanly for weaker hardware; above 60 is experimental. Applies at the next start.", "RECOMPS_UNCAP", "60", A_RESTART, 0,
      {"30", "40", "60", "90", "120", "144", "165", "240"}, {"30 fps", "40 fps", "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps"}, 0},
+    {"cutscene_fps", "Cutscene frame rate", "30 fps: real-time cutscenes run at 30 fps, as on the console. 60 fps: real-time cutscenes stay in the game's 60 fps mode without unlocking frame rate above 60 (pre-rendered movies keep 30). Applies live.", "MR_CUTSCENE_FPS", "30", A_LIVE, 0,
+     {"30", "60"}, {"30 fps", "60 fps"}, 0},
     {"vsync", "Vertical sync", "Auto: locked to a 60 / 120 / 240 Hz display, else the program's own clock. Off: no waiting, tearing allowed. On: the swapchain's FIFO.", "MR_VK_PRESENT", "auto", A_VSYNC, 0,
      {"auto", "display", "clock", "off", "on", "mailbox"}, {"Auto", "Display", "Clock", "Off", "On", "Mailbox"}, 0},
     {"resolution_scale", "Internal resolution", "The size the game renders at (720p is the console's docked size). Applies when this panel closes.", "MR_VK_SCALE", "1.0", A_SCALE, 0,
