@@ -113,6 +113,9 @@ const std::vector<SettingDef>& setting_defs()
 			{{"auto", "Auto"}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"}, {"fr", "French"}, {"fr-CA", "French (Canada)"},
 			 {"de", "German"}, {"it", "Italian"}, {"es", "Spanish"}, {"es-419", "Spanish (LatAm)"}, {"nl", "Dutch"},
 			 {"ja", "Japanese"}, {"ko", "Korean"}, {"zh-Hans", "Chinese (Simp.)"}, {"zh-Hant", "Chinese (Trad.)"}, {"ru", "Russian"}}, 0},
+		{"audio_output", "Audio output", "Surround sends the game's own 5.1 mix to your sound device.", {{"stereo", "Stereo"}, {"surround", "Surround (5.1)"}}, 0, "stereo"},
+		{"volume", "Volume", "100 % is the game's own level; above it loud passages can distort.",
+			{{"0", "Muted"}, {"25", "25 %"}, {"50", "50 %"}, {"75", "75 %"}, {"100", "100 %"}, {"125", "125 %"}, {"150", "150 %"}, {"175", "175 %"}, {"200", "200 %"}}, 0, "100"},
 		// the launcher's own (config/launcher.ini; the game never reads it): App::sound
 		{"sounds", "Launcher sounds", "Soft ticks as you move through these screens.", {{"on", "On"}, {"off", "Off"}}, 0, nullptr, "/launcher.ini"},
 		{"resolution_scale", "Internal resolution", "720p is the console's docked size.",

@@ -36,6 +36,9 @@ const char *hostfn_current_name(void) { return "stub"; }
 void call_guest(Ctx *c, uint64_t addr) { (void)c; (void)addr; }
 void guest_trap(const char *msg, uint64_t pc) { fprintf(stderr, "trap: %s (%llx)\n", msg, (unsigned long long)pc); abort(); }
 void trace_printf(const char *fmt, ...) { (void)fmt; }
+#include "gfx_options.h"
+static GfxOptions g_test_opt = {.volume = 1.0f};
+const GfxOptions *gfx_options(void) { return &g_test_opt; }
 
 /* Minimal fake waveOut so tests never touch real audio hardware */
 typedef struct {
@@ -49,8 +52,11 @@ typedef struct {
 static FakeWave g_fake_waves[16];
 static int g_fake_wave_count;
 
+static int g_fake_open_ch;
 MMRESULT waveOutOpen(HWAVEOUT *out, UINT dev, const WAVEFORMATEX *f, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
-    (void)dev; (void)f; (void)cb; (void)inst; (void)flags;
+    (void)dev; (void)cb; (void)inst; (void)flags;
+    g_fake_open_ch = f->nChannels;
+    assert(f->nBlockAlign == 2 * f->nChannels);
     assert(g_fake_wave_count < 16);
     FakeWave *w = &g_fake_waves[g_fake_wave_count++];
     memset(w, 0, sizeof *w);
@@ -184,6 +190,49 @@ int main(void) {
     c.x[0] = (uint64_t)(uintptr_t)ao_s13a;  audio_CloseAudioOut(&c);
     c.x[0] = (uint64_t)(uintptr_t)ao_s13b;  audio_CloseAudioOut(&c);
     c.x[0] = (uint64_t)(uintptr_t)ao_extra; audio_CloseAudioOut(&c);
+
+    /* issue 36: audio_output = surround hands the game's 6 channels to the device; volume scales and saturates */
+    {
+        uint8_t ao6[0x40] = {0}, ev6[0x40] = {0}, p6[8], buf[0x28];
+        int16_t pcm[12] = {100, -200, 300, -400, 500, -600, 20000, -20000, 1, 2, 3, 4};
+        Ctx q;
+        setup_param(p6, 48000, 6);
+#define OPEN6() (memset(&q, 0, sizeof q), q.x[0] = (uint64_t)(uintptr_t)ao6, q.x[1] = (uint64_t)(uintptr_t)ev6, q.x[2] = (uint64_t)(uintptr_t)p6, audio_OpenDefaultAudioOut(&q), assert(q.x[0] == 0))
+#define CH6() (q.x[0] = (uint64_t)(uintptr_t)ao6, audio_GetAudioOutChannelCount(&q), (int)q.x[0])
+#define APPEND6() (setup_buf(buf, pcm, sizeof pcm), q.x[0] = (uint64_t)(uintptr_t)ao6, q.x[1] = (uint64_t)(uintptr_t)buf, audio_AppendAudioOutBuffer(&q), assert(q.x[0] == 1), g_fake_waves[g_fake_wave_count - 1].last_hdr)
+        OPEN6();                                         /* stereo (default): the game is granted 2, the device has 2 */
+        assert(CH6() == 2 && g_fake_open_ch == 2);
+        q.x[0] = (uint64_t)(uintptr_t)ao6; audio_CloseAudioOut(&q);
+
+        g_test_opt.surround = 1;
+        OPEN6();
+        assert(CH6() == 6 && g_fake_open_ch == 6);
+        WAVEHDR *h = APPEND6();
+        assert(h->dwBufferLength == sizeof pcm && !memcmp(h->lpData, pcm, sizeof pcm));      /* 2 frames of 6 channels, untouched at 100 % */
+        g_test_opt.volume = 2.0f;
+        h = APPEND6();
+        const int16_t *o = (const int16_t *)h->lpData;
+        assert(o[0] == 200 && o[1] == -400 && o[5] == -1200 && o[6] == 32767 && o[7] == -32768 && o[11] == 8);
+        g_test_opt.volume = 0.0f;
+        h = APPEND6();
+        for (int i = 0; i < 12; i++) assert(((const int16_t *)h->lpData)[i] == 0);
+        q.x[0] = (uint64_t)(uintptr_t)ao6; audio_CloseAudioOut(&q);
+
+        setenv("MR_AUDIO_CHANNELS", "6", 1);             /* the test variable wins: 6 granted, mixed down to stereo here */
+        g_test_opt.volume = 0.5f;
+        OPEN6();
+        assert(CH6() == 6 && g_fake_open_ch == 2);
+        h = APPEND6();
+        o = (const int16_t *)h->lpData;
+        assert(h->dwBufferLength == 8 && o[0] == (int)((100 + 0.707f * 300 + 0.251f * -400 + 0.707f * 500) * 0.5f));
+        setenv("MR_AUDIO_CHANNELS", "2", 1);             /* and forces stereo over audio_output = surround */
+        q.x[0] = (uint64_t)(uintptr_t)ao6; audio_CloseAudioOut(&q);
+        OPEN6();
+        assert(CH6() == 2 && g_fake_open_ch == 2);
+        q.x[0] = (uint64_t)(uintptr_t)ao6; audio_CloseAudioOut(&q);
+        unsetenv("MR_AUDIO_CHANNELS");
+        g_test_opt.surround = 0; g_test_opt.volume = 1.0f;
+    }
 
     printf("nnaudio_test: PASS\n");
     return 0;

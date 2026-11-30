@@ -81,6 +81,17 @@ static const char *const k_default_ini =
 ";   Any other value forces that language at the next start. MR_LANGUAGE in the environment wins over this key.\r\n"
 "language = auto\r\n"
 "\r\n"
+"; audio_output = stereo | surround\r\n"
+";   stereo: the game mixes its sound down to two channels itself, as a console set to stereo does.\r\n"
+";   surround: the game's own 5.1 mix (front, centre, subwoofer, rear) goes to the sound device; a device with fewer\r\n"
+";   speakers gets it mixed down. Applies at the next start.\r\n"
+"audio_output = stereo\r\n"
+"\r\n"
+"; volume = 100      (0 .. 200, percent)\r\n"
+";   100: the game's own level. Below: quieter, 0 is silent. Above: louder, and the loudest passages can distort.\r\n"
+";   Applies while the game runs.\r\n"
+"volume = 100\r\n"
+"\r\n"
 "; resolution_scale = 1.0\r\n"
 ";   Internal resolution scale, 0.25 to 3.0 (Vulkan only; OpenGL ignores it). 1.0 = the game's own 1280x720.\r\n"
 ";   1.5 = 1920x1080, 2.0 = 2560x1440, 3.0 = 3840x2160 (4K): drawn larger, shown at the window's size.\r\n"
@@ -287,7 +298,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     memset(o, 0, sizeof *o);
     o->bc7_textures = 1;                       /* #54: a graphics.ini from before the key */
     o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (profile = low and MR_TEXTURE_LOD_BIAS still change them) */
-    o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
+    o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->volume = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
     opt_path(o->path);
     if (!arg && !getenv("MR_GRAPHICS_CONFIG") && !getenv("MR_CONFIG")) gfx_ini_refresh(o->path);      /* [moonriver] a test's file stays as it is */
     FILE *f = fopen(o->path, "rb");
@@ -339,6 +350,8 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "bc7_textures")) o->bc7_textures = !_stricmp(val, "on");      /* #54 */
         else if (!_stricmp(key, "hud_area")) o->hud_centre = !_stricmp(val, "16:9");      /* [moonriver] */
         else if (!_stricmp(key, "aspect_ratio")) { float a, b; int n = sscanf(val, "%f:%f", &a, &b); o->aspect_ratio = !_stricmp(val, "auto") ? -1.0f : n == 2 && b > 0 ? a / b : n == 1 ? a : 0.0f; }      /* [moonriver] */
+        else if (!_stricmp(key, "audio_output")) o->surround = !_stricmp(val, "surround");      /* [moonriver] issue 36 */
+        else if (!_stricmp(key, "volume")) { float v = (float)atof(val) / 100.0f; o->volume = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
         else unknown++;
     }
     if (f) fclose(f);
@@ -629,7 +642,7 @@ int gfx_option_set(const char *key, const char *val) {
     /* the keys that apply while the game runs (each is acted on by pcmenu.c); a key added later that applies live: one line here */
     g_opt.window_mode = t.window_mode; g_opt.width = t.width; g_opt.height = t.height;
     g_opt.present = t.present; g_opt.aniso = t.aniso; g_opt.aspect_stretch = t.aspect_stretch; g_opt.cutscene_fps = t.cutscene_fps;
-    g_opt.overlay = t.overlay;
+    g_opt.overlay = t.overlay; g_opt.volume = t.volume;
     g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre;
     g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.upscaler = t.upscaler;
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;
