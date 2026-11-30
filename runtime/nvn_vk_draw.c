@@ -5830,7 +5830,8 @@ static void tall2d_begin(const Cmd *m, int indexed) {
     }
     int k = -1;
     int onscreen = fabsf(R.viewport[3] - H) <= 0.5f && !(R.ncol && R.col[0].tex && fabsf((float)R.col[0].tex->b.height - H) > 0.5f);
-    if (onscreen && fabsf(w[3] - 45.0f) < 25.0f && fabsf(w[7] - 52.0f) < 25.0f && x0 >= 15.0f && x1 <= 400.0f && y0 >= 10.0f && y1 <= 110.0f)
+    if (onscreen && fabsf(w[3] - 45.0f) < 25.0f && fabsf(w[7] - 52.0f) < 25.0f && x0 >= 15.0f && x1 <= 400.0f && y0 >= 10.0f && y1 <= 110.0f &&
+        x1 - x0 >= 100.0f)      /* the health gauge (176 and 324 wide), not a 5 px menu sparkle drifting through the corner */
         g_tall_hud_seen = 1;
     int full_16_9 = (fabsf(y0 + y1 - 720.0f) < 40.0f && y1 - y0 > 650.0f && y1 - y0 < 780.0f && x1 - x0 > 1150.0f) ||
                     (fabsf(y0 + y1 - 720.0f) < 100.0f && y0 <= 10.0f && y1 >= 710.0f && y1 - y0 < H - 1.0f && x0 <= 10.0f && x1 >= 1270.0f);
