@@ -39,7 +39,6 @@ typedef struct {
     int mouse_cam, mouse_inv;           /* [Recomps#1] [keyboard] mouse_camera (default on), mouse_invert_y */
     float mouse_sens;                   /* [Recomps#1] [keyboard] mouse_sensitivity (default 1.0) */
     int prompts;                        /* [Recomps#1] [general] button_prompts: 0 auto, 1 switch, 2 playstation, 3 xbox */
-    int menu_swap;                      /* [moonriver] [general] swap_confirm */
     unsigned char bind[16]; int bind_on;/* [moonriver] [general] bind_controls (r[logical] = physical Pro button) */
     int input;                          /* [Recomps#1] [general] input: 0 both, 1 keyboard (pads unused), 2 controller (keyboard and mouse unused) */
 } Cfg;
@@ -154,6 +153,7 @@ static const char *const g_default_ini =
 "; Face buttons. positional = the button in Nintendo's A position (right) acts as A: right = A, bottom = B, top = X, left = Y.\r\n"
 ";   labels = the printed letter decides (an Xbox pad's A is Pro A; on a PlayStation pad Cross is A, Circle B, Square X,\r\n"
 ";   Triangle Y), and the PlayStation / Xbox button pictures follow it. auto = labels for GameCube controllers, positional otherwise.\r\n"
+";   A confirms in the menus and B goes back, so this also picks the confirm button. Gameplay alone: bind_controls below.\r\n"
 "layout = auto\r\n"
 "; Radial dead zone and outer zone of the sticks (fractions of full travel): inside the dead zone nothing, beyond the outer\r\n"
 "; zone full deflection; the stick is rescaled in between and its length is limited to 1 (circular gate).\r\n"
@@ -168,9 +168,6 @@ static const char *const g_default_ini =
 ";   other pads -> switch, keyboard or mouse -> keyboard, and no pad -> keyboard), switch, playstation, xbox, keyboard (the keys\r\n"
 ";   bound in [keyboard] below). All built in, no mod needed.\r\n"
 "button_prompts = auto\r\n"
-"; Menus confirm with B and go back with A, and their button prompts show it: on / off. Gameplay keeps its buttons, and the\r\n"
-";   keyboard its keys. Which button is B depends on layout above: with positional, the bottom one (A on an Xbox pad).\r\n"
-"swap_confirm = off\r\n"
 "; Gameplay button rebinding (controllers only; menus keep their buttons and keyboard keys stay in [keyboard] below).\r\n"
 ";   game = use the game's own Control Type (A-D). Or 16 Pro button names in Type A order (A B X Y STICK_L STICK_R L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN),\r\n"
 ";   e.g. edited from PC Settings (F1 / Start+Select) -> Controls.\r\n"
@@ -402,7 +399,6 @@ static void cfg_parse(Cfg *c, char *text) {
             c->input = !_stricmp(val, "keyboard") ? 1 : !_stricmp(val, "controller") ? 2 : 0;
         else if (sect == 1 && !_stricmp(key, "button_prompts"))                                /* [Recomps#1] */
             c->prompts = prompts_value(val);
-        else if (sect == 1 && !_stricmp(key, "swap_confirm")) c->menu_swap = !_stricmp(val, "on");
         else if (sect == 1 && !_stricmp(key, "bind_controls")) c->bind_on = parse_bind(val, c->bind);
         else if (sect == 1 && !_stricmp(key, "ignore")) { if (c->nignore < 16) snprintf(c->ignore[c->nignore++], sizeof c->ignore[0], "%s", val); }
         else if (sect == 1) {
@@ -1016,19 +1012,7 @@ int nnpad_prompts_set(const char *val) {
     unlock();
     return ok;
 }
-/* [moonriver] swap_confirm, the same way */
-const char *nnpad_menu_swap_setting(void) {
-    lock(); if (!g_cfg.path[0]) cfg_load(1); const char *s = g_cfg.menu_swap ? "on" : "off"; unlock();
-    return s;
-}
-int nnpad_menu_swap_set(const char *val) {
-    lock();
-    int ok = cfg_key_set("swap_confirm", val);
-    if (ok) g_cfg.menu_swap = !_stricmp(val, "on");
-    unlock();
-    return ok;
-}
-/* [moonriver] layout (face buttons), the same way */
+/* [moonriver] layout (face buttons) */
 const char *nnpad_layout_setting(void) {
     lock(); if (!g_cfg.path[0]) cfg_load(1); int l = g_cfg.def.layout; unlock();
     return l == 1 ? "labels" : l == 2 ? "auto" : "positional";
@@ -1042,11 +1026,6 @@ int nnpad_layout_set(const char *val) {
 }
 static volatile int g_prompts_kb;                    /* the last device player 1 used was the keyboard */
 void nnpad_prompts_used(int keyboard) { g_prompts_kb = keyboard; }
-/* swap_confirm in force: only for a pad, or Enter would go back and the keyboard's prompts (its keys, on the A and B pictures) would lie */
-int nnpad_menu_swapped(void) {
-    lock(); if (!g_cfg.path[0]) cfg_load(1); int on = g_cfg.menu_swap; unlock();
-    return on && nnpad_button_prompts() != 4;
-}
 /* [moonriver] gameplay button rebinding (controllers.ini [general] bind_controls): persisted live, pad-only */
 int nnpad_bind_get(unsigned char *out) {
     lock(); if (!g_cfg.path[0]) cfg_load(1);
@@ -1660,7 +1639,7 @@ int nnpad_selftest(const NnHidHooks *h) {
         SDL_SetJoystickVirtualButton(js[0], SDL_GAMEPAD_BUTTON_SOUTH, true); settle(); h->state(0, &btn, st, &attr);
         int before = btn == 1ull << 1;
         snprintf(text, sizeof text,
-                 "[general]\r\nlayout = positional\r\ndeadzone = 0.10\r\nswap_confirm = on\r\n[keyboard]\r\nplayer = none\r\n"
+                 "[general]\r\nlayout = positional\r\ndeadzone = 0.10\r\n[keyboard]\r\nplayer = none\r\n"
                  "[device %s]\r\nlayout = labels\r\nmap.PLUS = north, button14\r\nmap.MINUS = none\r\nmap.Y = none\r\naxis.RX = leftx\r\ninvert.LY = on\r\nrumble = off\r\n", g5);
         Sleep(1100);
         write_text(path, text);
@@ -1679,9 +1658,6 @@ int nnpad_selftest(const NnHidHooks *h) {
         SDL_SetJoystickVirtualAxis(js[0], SDL_GAMEPAD_AXIS_LEFTX, 0);
         SDL_SetJoystickVirtualAxis(js[0], SDL_GAMEPAD_AXIS_LEFTY, -32768); settle(); h->state(0, &btn, st, &attr);
         check(st[1] == -32767, "remap: invert.LY = on flips the up/down axis");
-        int ok = !strcmp(nnpad_menu_swap_setting(), "on") && nnpad_menu_swap_set("off") && !strcmp(nnpad_menu_swap_setting(), "off");
-        { size_t n = 0; char *t = read_file(g_cfg.path, &n); ok = ok && t && strstr(t, "swap_confirm = off\r\n[keyboard]") && strstr(t, "deadzone = 0.10\r\n"); free(t); }
-        check(ok, "swap_confirm read from the ini; set keeps the file's other lines");
         {
             unsigned char b[16], got[16];
             rb_preset(0, b); rb_swap(b, RB_ZR, RB_B);

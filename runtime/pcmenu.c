@@ -22,7 +22,7 @@
  * icon from runtime/art/icon.bmp and procedural Moon River night-sky / moon-phase / river-shimmer / glowing-glyph art
  * matching the launcher (launcher/ui/launcher.rcss, launcher/src/ui_render.cpp). The same drawing makes the first-start
  * shader preparation screen (draw_prep) for nvn_vk_draw.c.
- * Some rows are not graphics.ini's: button_prompts, swap_confirm and layout, of controllers.ini.
+ * Some rows are not graphics.ini's: button_prompts and layout, of controllers.ini.
  * Test aids: MR_PCMENU_SHOT=<folder> (nvn_vk_pcmenu.c), MR_PCMENU_OPEN=<seconds> opens it that long after the first pad
  * read (for scripted runs without keys), MR_PCMENU_LOG=1 logs each input step. */
 #include <windows.h>
@@ -50,7 +50,7 @@ static const unsigned char k_font_uib[] = {
 
 extern volatile LONG g_guest_frozen;                       /* hostrt.c */
 extern volatile LONG g_display_close;                      /* display.c: the window is being closed (the game must run to exit) */
-void nnhid_menu_read(uint64_t *buttons, int *lx, int *ly, int swap_ab);       /* nnhid.c */
+void nnhid_menu_read(uint64_t *buttons, int *lx, int *ly);       /* nnhid.c */
 int nnhid_menu_key(int vk);
 int nnhid_menu_any_vk(void);
 uint32_t nnhid_menu_pad(void);
@@ -67,9 +67,6 @@ int nnpad_mouse_sens_set(const char *val);
 int nnpad_mouse_inv_set(const char *val);
 const char *nnpad_prompts_setting(void);
 int nnpad_prompts_set(const char *val);
-const char *nnpad_menu_swap_setting(void);
-int nnpad_menu_swap_set(const char *val);
-int nnpad_menu_swapped(void);
 const char *nnpad_layout_setting(void);
 int nnpad_layout_set(const char *val);
 int nnpad_button_prompts(void);
@@ -83,10 +80,10 @@ int nnpad_kb_reset(void);
 int nnpad_kb_is_default(void);
 int prompts_control_type(void);
 
-/* A_PROMPTS, A_MENU_SWAP, A_LAYOUT: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse).
+/* A_PROMPTS, A_LAYOUT: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse).
  * A_QUIT: ends the game. A_PRESET / A_BIND: page 1 (Controller). A_KB_RESET..A_KB: page 2 (Keyboard & Mouse). */
 enum {
-    A_LIVE, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_LAYOUT, A_PAGE, A_QUIT,
+    A_LIVE, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_RESTART, A_PROMPTS, A_LAYOUT, A_PAGE, A_QUIT,
     A_PRESET, A_BIND,
     A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_KB
 };
@@ -152,10 +149,8 @@ static const Row k_rows[] = {
      {"Auto", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian", "Spanish", "Spanish (LatAm)", "Dutch", "Japanese", "Korean", "Chinese (Simp.)", "Chinese (Trad.)", "Russian"}, 0},
     {"button_prompts", "Button prompts", "Which buttons the game shows. Auto follows what you use, pad, keyboard or mouse. The others always show that set.", NULL, "auto", A_PROMPTS, 0,
      {"auto", "playstation", "xbox", "switch", "keyboard"}, {"Auto", "PlayStation", "Xbox", "Switch", "Keyboard"}, 0},
-    {"swap_confirm", "Swap confirm", "Menus confirm with B and go back with A, and show it. Gameplay and the keyboard stay the same. This panel follows when it next opens.", NULL, "off", A_MENU_SWAP, 0,
-     {"off", "on"}, {"Off", "On"}, 0},
-    {"layout", "Face buttons", "Position: the right button acts as A, as on a Switch. Printed letter: the button marked A, Cross as A on PlayStation pads. Prompts follow.", NULL, "auto", A_LAYOUT, 0,
-     {"auto", "positional", "labels"}, {"Auto", "Position", "Printed letter"}, 0},
+    {"layout", "Face buttons", "Which button is A, and so confirms. Nintendo: the right one. Xbox / PlayStation: the one marked A, or Cross. Menus, gameplay and prompts follow.", NULL, "auto", A_LAYOUT, 0,
+     {"auto", "positional", "labels"}, {"Auto", "Nintendo", "Xbox / PlayStation"}, 0},
     {"controls", "Controller controls", "Rebind every button of gameplay for controllers. Menus keep their own buttons, and the game's prompts follow yours.", NULL, "open", A_PAGE, 0,
      {"open"}, {"Open"}, 1},
     {"kb_controls", "Keyboard & mouse", "Rebind keyboard keys and mouse buttons (primary & secondary slots), and adjust mouse camera settings. Prompts update live.", NULL, "open", A_PAGE, 0,
@@ -229,7 +224,7 @@ static int g_sel, g_cur[NROW], g_start[NROW], g_shown[NROW], g_lock_why[NROW], g
 static char g_raw[NROW][32];                               /* a value of the file that is none of the row's: shown as it is */
 static unsigned g_ver;
 static int g_env_cut, g_env_set[NROW];
-static int g_swap, g_quit_ask;                                         /* swap_confirm as this opening of the panel began; Quit confirm */
+static int g_quit_ask;                                                 /* Quit confirm */
 static int g_fam, g_letter;                                /* the button names of the hints */
 static int g_page, g_cap = -1, g_cap_armed, g_cap_col, g_cap_cool; /* page 0=main, 1=Controller, 2=KB/Mouse; capture state */
 static ULONGLONG g_cap_t;
@@ -342,11 +337,10 @@ static void menu_init(void) {                              /* the first opening:
         if (r->apply == A_BIND || r->apply == A_KB || r->apply == A_KB_RESET || r->apply == A_MOUSE_CAM || r->apply == A_MOUSE_SENS || r->apply == A_MOUSE_INV) {
             g_shown[i] = 1; g_lock_why[i] = 0; continue;
         }
-        int have = r->apply == A_SIZE || r->apply == A_PROMPTS || r->apply == A_MENU_SWAP || r->apply == A_LAYOUT || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || gfx_ini_get(r->key, v, sizeof v);
+        int have = r->apply == A_SIZE || r->apply == A_PROMPTS || r->apply == A_LAYOUT || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || gfx_ini_get(r->key, v, sizeof v);
         if (r->apply == A_WINDOW) { static const char *const w[3] = {"windowed", "borderless", "fullscreen"}; snprintf(v, sizeof v, "%s", w[o->window_mode]); have = 1; }      /* [moonriver] what runs: Big Picture's borderless included (gfx_options.c) */
         else if (r->apply == A_SIZE) snprintf(v, sizeof v, "%dx%d", o->width, o->height);      /* MR_WINDOW included */
         else if (r->apply == A_PROMPTS) snprintf(v, sizeof v, "%s", nnpad_prompts_setting());
-        else if (r->apply == A_MENU_SWAP) snprintf(v, sizeof v, "%s", nnpad_menu_swap_setting());
         else if (r->apply == A_LAYOUT) snprintf(v, sizeof v, "%s", nnpad_layout_setting());
         else if (r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET) snprintf(v, sizeof v, "%s", r->dflt);
         else if (!have) snprintf(v, sizeof v, "%s", r->dflt);
@@ -1404,13 +1398,13 @@ static void draw_panel_words(int W, int H, float s) {
                     : k_rows[g_sel].apply == A_PAGE ? "Open"
                     : (k_rows[g_sel].apply == A_BIND || k_rows[g_sel].apply == A_KB) ? "Rebind" : "Change";
     const char *close_lbl = g_page ? "Back" : "Close";
-    float wc = hint_btn(0, fb, fpx, g_swap ? 1 : 0, act, 0);
-    float wb = hint_btn(0, fb, fpx, g_swap ? 0 : 1, close_lbl, 0);
+    float wc = hint_btn(0, fb, fpx, 0, act, 0);
+    float wb = hint_btn(0, fb, fpx, 1, close_lbl, 0);
     float x = cx1 - wc - 28 * s - wb;
-    hint_btn(x, fb, fpx, g_swap ? 1 : 0, act, 1);
+    hint_btn(x, fb, fpx, 0, act, 1);
     x += wc + 28 * s;
     g_close_r[0] = (int)(x - 10 * s); g_close_r[1] = (int)(foot_y + 6 * s); g_close_r[2] = (int)(wb + 20 * s); g_close_r[3] = (int)(fh - 12 * s);
-    hint_btn(x, fb, fpx, g_swap ? 0 : 1, close_lbl, 1);
+    hint_btn(x, fb, fpx, 1, close_lbl, 1);
 }
 
 /* ---- First-start shader preparation screen (nvn_vk_draw.c prep_first_hold) ----
@@ -1803,7 +1797,6 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     int ok;
     if (r->apply == A_SIZE) { char w[16], h[16]; sscanf(r->val[k], "%15[0-9]x%15[0-9]", w, h); ok = gfx_option_set("width", w) && gfx_option_set("height", h); }
     else if (r->apply == A_PROMPTS) { ok = nnpad_prompts_set(r->val[k]); g_fam = nnpad_button_prompts(); g_letter = nnpad_prompts_by_letter(); }      /* the hints and the bind names follow */
-    else if (r->apply == A_MENU_SWAP) ok = nnpad_menu_swap_set(r->val[k]);
     else if (r->apply == A_LAYOUT) { ok = nnpad_layout_set(r->val[k]); g_letter = nnpad_prompts_by_letter(); }
     else if (r->apply == A_MOUSE_CAM) { ok = nnpad_mouse_cam_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
     else if (r->apply == A_MOUSE_SENS) { ok = nnpad_mouse_sens_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
@@ -1890,7 +1883,7 @@ static DWORD WINAPI menu_thread(LPVOID arg) {
     display_mouse_wheel_take();
     while (g_open && !g_display_close) {
         uint64_t b; int lx, ly, mx, my, md;
-        nnhid_menu_read(&b, &lx, &ly, g_swap);
+        nnhid_menu_read(&b, &lx, &ly);
         enum { BA = 1 << 0, BB = 1 << 1, BPLUS = 1 << 10, BMINUS = 1 << 11, BLEFT = 1 << 12, BUP = 1 << 13, BRIGHT = 1 << 14, BDOWN = 1 << 15 };
         int up = (b & BUP) || ly > 16000 || nnhid_menu_key(VK_UP), down = (b & BDOWN) || ly < -16000 || nnhid_menu_key(VK_DOWN);
         int left = (b & BLEFT) || lx < -16000 || nnhid_menu_key(VK_LEFT), right = (b & BRIGHT) || lx > 16000 || nnhid_menu_key(VK_RIGHT);
@@ -2041,7 +2034,6 @@ static void menu_open(const char *why) {
     AcquireSRWLockExclusive(&g_lock);
     if (!g_f_ui.data && !fonts_init()) { ReleaseSRWLockExclusive(&g_lock); InterlockedExchange(&g_open, 0); printf("pcmenu: the font cannot be read\n"); return; }
     if (!g_inited) menu_init();
-    g_swap = nnpad_menu_swapped();
     g_fam = nnpad_button_prompts();
     g_letter = nnpad_prompts_by_letter();
     binds_load();
