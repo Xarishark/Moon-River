@@ -179,10 +179,10 @@ int main(int argc, char **argv) {
     change(asr, 1, 0); assert(!strcmp(k_rows[asr].val[g_cur[asr]], "stretch") && gfx_options()->aspect_stretch == 1 && !row_restart(asr));
     change(asr, 1, 0); assert(!strcmp(k_rows[asr].val[g_cur[asr]], "wide") && gfx_options()->aspect_stretch == 0 && row_restart(asr));
     change(asr, -1, 0); change(asr, -1, 0); assert(!strcmp(k_rows[asr].val[g_cur[asr]], "keep") && !row_restart(asr));
-    /* aspect_ratio: 16:9 / auto / 16:10 / 21:9 / 32:9, applies at next start */
+    /* aspect_ratio: 16:9 / auto (others from graphics.ini), applies at next start */
     int arr = row_of("aspect_ratio");
-    assert(arr >= 0 && row_count(arr) == 5 && !strcmp(k_rows[arr].val[g_cur[arr]], "16:9") && !row_restart(arr));
-    set_value(arr, 2); assert(!strcmp(k_rows[arr].val[g_cur[arr]], "16:10") && row_restart(arr));
+    assert(arr >= 0 && row_count(arr) == 2 && !strcmp(k_rows[arr].val[g_cur[arr]], "16:9") && !row_restart(arr));
+    set_value(arr, 1); assert(!strcmp(k_rows[arr].val[g_cur[arr]], "auto") && row_restart(arr));
     set_value(arr, 0); assert(!strcmp(k_rows[arr].val[g_cur[arr]], "16:9") && !row_restart(arr));
     /* shadow_scale: 1x / 2x / 4x, applies when panel closes (A_SCALE) */
     int shr = row_of("shadow_scale");

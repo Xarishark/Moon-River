@@ -715,6 +715,8 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; h
 	nav: vertical;
 }
 
+.rw.off { opacity: 0.45; }   /* a row that does nothing now: the window's size when it is not windowed */
+
 .rw.compact {
 	padding: 12dp 0;
 	border-left: 0;

@@ -232,7 +232,7 @@
 		</div>
 		<div class="lead settings-lead">
 			<h2>Settings</h2>
-			<p>The in-game PC Settings panel (F1, or Start + Select) has these too, and more.</p>
+			<p>The in-game PC Settings panel (F1, or Start + Select) has these too.</p>
 			<p data-if="tab == 0">The window, the display, language and frame rate.</p>
 			<p data-if="tab == 1">What the game draws and how sharply.</p>
 			<p data-if="tab == 2">FSR 3.1, DLSS, FSR 4, sharpness and frame generation.</p>
@@ -241,7 +241,7 @@
 		</div>
 		<div class="col settings-col">
 			<div class="rows">
-				<div data-for="s, i : settings" class="rw setting autofocus" data-attr-index="s.index" data-style-nav-up="i == 0 ? 'none' : 'vertical'">
+				<div data-for="s, i : settings" class="rw setting autofocus" data-class-off="s.off" data-attr-index="s.index" data-style-nav-up="i == 0 ? 'none' : 'vertical'">
 					<div class="k">
 						<div class="rw-name">{{ s.name }}</div>
 						<div class="rw-note">{{ s.note }}</div>
@@ -275,7 +275,6 @@
 				</div>
 			</div>
 		</div>
-		<div class="band2">Changes are saved as you make them.</div>
 		<div class="foot">
 			<img class="ficon" src="img/icon.png"/>
 			<div class="grow"></div>
