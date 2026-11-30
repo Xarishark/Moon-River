@@ -475,7 +475,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     {   char pw[16]; static const char *const k_hdr[3] = {"auto", "off", "on"};      /* [Recomps#1] finding 147 */
         if (o->hdr_paper_white > 0) snprintf(pw, sizeof pw, "%.0f", o->hdr_paper_white); else snprintf(pw, sizeof pw, "auto");
         printf("graphics options: hdr=%s hdr_format=%s hdr_paper_white=%s hdr_gamma=%s hdr_peak=%.0f (0 = auto)\n", k_hdr[o->hdr], o->hdr_scrgb ? "scrgb" : "hdr10", pw, o->hdr_srgb ? "srgb" : "2.2", o->hdr_peak); }
-    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s (the upscaler and frame generation start at the first 3D scene: nvn_vk_fsr, nvn_vk_fg lines)\n",      /* [issue 42] a log without them could not say what was set */
+    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s\n",      /* [issue 42] a log without them could not say what was set */
            k_upscaler[o->upscaler], o->sharpness * 100.0f, o->frame_gen == 1 ? "fsr" : o->frame_gen == 2 ? "dlss" : o->frame_gen ? "test" : "off");
     if (o->scale != 1.0f && o->renderer) printf("graphics options: resolution_scale=%.2f is ignored by the OpenGL renderer (Vulkan only)\n", o->scale);
     if (o->scale != 1.0f && (o->scale < 0.25f || o->scale > 3.0f)) printf("graphics options: resolution_scale=%.2f is outside 0.25 .. 3.0: the nearest of the two is used\n", o->scale);      /* PR #8 (stephenjayakar): above 1.0 allowed (nvn_vk_draw.c RS_MAX = 2.0) */
