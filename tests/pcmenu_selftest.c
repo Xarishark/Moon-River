@@ -149,6 +149,11 @@ int main(int argc, char **argv) {
     assert(gfx_options()->cutscene_fps == 30 && !strcmp(getenv("MR_CUTSCENE_FPS"), "30"));
     assert(gfx_option_set("cutscene_fps", "60") && gfx_options()->cutscene_fps == 60 && !strcmp(getenv("MR_CUTSCENE_FPS"), "60"));
     assert(gfx_option_set("cutscene_fps", "30") && gfx_options()->cutscene_fps == 30 && !strcmp(getenv("MR_CUTSCENE_FPS"), "30"));
+    /* issue 36: audio_output (next start) and volume (live, 0 .. 200 %) */
+    assert(!gfx_options()->surround && gfx_options()->volume == 1.0f);
+    assert(gfx_option_set("volume", "150") && gfx_options()->volume == 1.5f && gfx_option_set("volume", "999") && gfx_options()->volume == 2.0f);
+    assert(gfx_option_set("volume", "100") && gfx_options()->volume == 1.0f);
+    { int ao = row_of("audio_output"), vo = row_of("volume"); assert(ao >= 0 && row_count(ao) == 2 && k_rows[ao].apply == A_RESTART && vo >= 0 && row_count(vo) == 9 && k_rows[vo].apply == A_LIVE); }
     { int cf = row_of("cutscene_fps"); assert(cf >= 0 && row_count(cf) == 2 && !strcmp(k_rows[cf].val[0], "30") && !strcmp(k_rows[cf].val[1], "60")); }
     spit(ini, "window = windowed\nwidth = 1280\nheight = 720\nvsync = auto\nresolution_scale = 1.5\nanisotropic_filtering = 8\n");      /* LF file */
     assert(gfx_option_set("width", "1920") && gfx_option_set("height", "1080") && gfx_options()->width == 1920 && gfx_options()->height == 1080);

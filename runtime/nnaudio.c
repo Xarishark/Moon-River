@@ -19,8 +19,11 @@
  * appended; the guest's event is signalled then. Without an output device the buffers are released by the clock instead.
  *
  * Environment: MR_WAV=<file>          write the first 30 s of what is played to a WAV file
- *              MR_AUDIO_CHANNELS=6    grant 6 channels when the game asks for them (default: stereo, the game
- *                                       then does its own mix-down, as on a console set to stereo output)
+ *              MR_AUDIO_CHANNELS=6    grant 6 channels when the game asks for them and mix them down to stereo here
+ *                                       (default: stereo, the game then does its own mix-down, as on a console set to
+ *                                       stereo output). Set, it wins over graphics.ini's audio_output.
+ * graphics.ini (issue 36): audio_output = surround grants the 6 channels and hands all 6 to the device (host_ch);
+ *              volume = 0 .. 200 scales every sample (convert), while the game runs.
  *              MR_AUDIO_LOG=1         print the statistics every second instead of every 10 s
  *              MR_AUDIO_MUTE=1        no host device (clock-driven)
  *              MR_AUDIO_SDL=1         Windows: use SDL audio from the start instead of waveOut
@@ -42,6 +45,7 @@
 #include <mmsystem.h>
 #include "runtime.h"
 #include "hostrt.h"
+#include "gfx_options.h"
 
 #define A0 (c->x[0])
 #define A1 (c->x[1])
@@ -73,7 +77,7 @@ void os_signal_event(uint64_t key);
 
 typedef struct {
     WAVEHDR hdr;
-    int16_t *pcm;                                     /* host copy, stereo */
+    int16_t *pcm;                                     /* host copy, host_ch channels */
     size_t capacity;                                  /* bytes allocated for pcm */
     uint64_t guest;                                   /* the guest's AudioOutBuffer */
     LONGLONG due;                                     /* clock-driven mode: when it has been "played" */
@@ -119,6 +123,7 @@ typedef struct {
     uint64_t event;
     uint8_t own_event[0x40];                          /* [moonriver] private event for SDK 13's no-event OpenDefaultAudioOut */
     int rate, channels, open, started, sdl;
+    int host_ch;                                      /* channels of the host copy and the device: 2, or 6 (audio_output = surround) */
     HWAVEOUT wave;
     Slot slots[SLOTS];
     unsigned head, tail;                              /* playing queue: slots head..tail-1 (mod SLOTS) */
@@ -164,7 +169,7 @@ static float g_volume = 1.0f;                         /* output volume of the ac
 static const char g_device_name[] = "AudioTvOutput";
 static FILE *g_wav;                                   /* MR_WAV: what the FIRST AudioOut opened plays */
 static AoDev *g_wav_dev;
-static int g_wav_rate = 48000;
+static int g_wav_rate = 48000, g_wav_ch = 2;
 static unsigned long long g_wav_bytes;
 
 const char *guest_thread_name_of(DWORD tid);          /* os_threads.c */
@@ -187,8 +192,8 @@ static LONGLONG now_ticks(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); 
 
 static void wav_header(void) {
     unsigned char h[44];
-    uint32_t data = (uint32_t)g_wav_bytes, riff = data + 36, rate = (uint32_t)g_wav_rate, bytes_per_sec = rate * 4;
-    uint16_t fmt = 1, ch = 2, align = 4, bits = 16;
+    uint32_t data = (uint32_t)g_wav_bytes, riff = data + 36, rate = (uint32_t)g_wav_rate, bytes_per_sec = rate * 2u * (unsigned)g_wav_ch;
+    uint16_t fmt = 1, ch = (uint16_t)g_wav_ch, align = (uint16_t)(2 * g_wav_ch), bits = 16;
     uint32_t fmt_size = 16;
     memcpy(h, "RIFF", 4); memcpy(h + 4, &riff, 4); memcpy(h + 8, "WAVEfmt ", 8); memcpy(h + 16, &fmt_size, 4);
     memcpy(h + 20, &fmt, 2); memcpy(h + 22, &ch, 2); memcpy(h + 24, &rate, 4); memcpy(h + 28, &bytes_per_sec, 4);
@@ -201,16 +206,26 @@ static void wav_header(void) {
 
 static int16_t sat16(int v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
-/* Copies a guest buffer to host stereo samples; returns the number of frames and the peak amplitude. */
+/* Copies a guest buffer to host samples (stereo, or all 6 channels for surround); returns the number of frames and the peak amplitude. */
 static unsigned convert(const AoDev *d, Slot *s, const int16_t *in, size_t bytes, unsigned *peak_out) {
     unsigned frames = (unsigned)(bytes / (2u * (unsigned)d->channels)), peak = 0;
-    size_t need = (size_t)frames * 4;
+    size_t need = (size_t)frames * 2 * (unsigned)d->host_ch;
+    float vol = g_volume * gfx_options()->volume;
     if (need > s->capacity || !s->pcm) {
         free(s->pcm);
         s->capacity = need < 4096 ? 4096 : need;
         s->pcm = malloc(s->capacity);
     }
     int16_t *out = s->pcm;
+    if (d->host_ch == 6) {                            /* surround: the game's FL FR FC LFE RL RR as they are (SDL's 5.1 order too) */
+        for (unsigned i = 0; i < frames * 6; i++) {
+            out[i] = sat16((int)(in[i] * vol));
+            unsigned a = (unsigned)abs(out[i]);
+            if (a > peak) peak = a;
+        }
+        *peak_out = peak;
+        return frames;
+    }
     for (unsigned i = 0; i < frames; i++) {
         float l, r;
         if (d->channels == 6) {                       /* FL FR FC LFE RL RR */
@@ -224,7 +239,7 @@ static unsigned convert(const AoDev *d, Slot *s, const int16_t *in, size_t bytes
             l = p[0];
             r = p[1];
         }
-        int li = (int)(l * g_volume), ri = (int)(r * g_volume);
+        int li = (int)(l * vol), ri = (int)(r * vol);
         out[i * 2] = sat16(li);
         out[i * 2 + 1] = sat16(ri);
         unsigned a = (unsigned)abs(out[i * 2]), b = (unsigned)abs(out[i * 2 + 1]);
@@ -239,9 +254,10 @@ static unsigned convert(const AoDev *d, Slot *s, const int16_t *in, size_t bytes
 static unsigned add_tone(AoDev *d, int16_t *pcm, unsigned frames, unsigned peak) {
     for (unsigned i = 0; i < frames; i++, d->tone_phase++) {
         int v = (int)(3000.0 * sin(6.283185307179586 * 440.0 * (double)d->tone_phase / d->rate));
-        for (int k = 0; k < 2; k++) {
-            pcm[i * 2 + k] = sat16(pcm[i * 2 + k] + v);
-            unsigned a = (unsigned)abs(pcm[i * 2 + k]);
+        for (int k = 0; k < 2; k++) {                 /* front left and right */
+            int16_t *q = &pcm[i * (unsigned)d->host_ch + (unsigned)k];
+            *q = sat16(*q + v);
+            unsigned a = (unsigned)abs(*q);
             if (a > peak) peak = a;
         }
     }
@@ -375,17 +391,18 @@ static void open_default_audio_out(Ctx *c, uint64_t handle, uint64_t event, uint
     d->event = event ? event : (uint64_t)(uintptr_t)d->own_event;
     d->rate = want_rate ? (int)want_rate : 48000;
     const char *env = getenv("MR_AUDIO_CHANNELS");
-    d->channels = want_channels == 6 && env && atoi(env) == 6 ? 6 : 2;
+    d->channels = want_channels == 6 && (env ? atoi(env) == 6 : gfx_options()->surround) ? 6 : 2;
+    d->host_ch = env ? 2 : d->channels;               /* [issue 36] audio_output = surround: the 6 channels reach the device */
     os_init_event(d->event, 1);
     if (!getenv("MR_AUDIO_MUTE")) {
         WAVEFORMATEX f;
         memset(&f, 0, sizeof f);
         f.wFormatTag = WAVE_FORMAT_PCM;
-        f.nChannels = 2;
+        f.nChannels = (WORD)d->host_ch;
         f.nSamplesPerSec = (DWORD)d->rate;
         f.wBitsPerSample = 16;
-        f.nBlockAlign = 4;
-        f.nAvgBytesPerSec = (DWORD)d->rate * 4;
+        f.nBlockAlign = (WORD)(2 * d->host_ch);
+        f.nAvgBytesPerSec = (DWORD)d->rate * f.nBlockAlign;
 #ifdef _WIN32
         {   /* [issue 182] the devices and the one Windows prefers: a game silent on one PC shows nothing else in the log */
             static int devs_logged;
@@ -410,7 +427,7 @@ static void open_default_audio_out(Ctx *c, uint64_t handle, uint64_t event, uint
         /* [issue 182] Windows waveOutOpen(WAVE_MAPPER) can fail with error 2 (preferred device -1) while the
          * launcher's SDL audio plays fine: fall back to SDL audio, or take it from the start with MR_AUDIO_SDL=1. */
         d->sdl = 0;
-        if (getenv("MR_AUDIO_SDL")) {
+        if (getenv("MR_AUDIO_SDL") || d->host_ch > 2) {   /* shortcut: 6 channels always go through SDL (it maps them to the device's speakers), a WAVEFORMATEXTENSIBLE waveOut path if SDL audio ever fails where waveOut works */
             r = sdl_waveOutOpen(&d->wave, WAVE_MAPPER, &f, (DWORD_PTR)g_wake, 0, CALLBACK_EVENT);
             d->sdl = r == MMSYSERR_NOERROR;
         } else {
@@ -452,17 +469,19 @@ static void open_default_audio_out(Ctx *c, uint64_t handle, uint64_t event, uint
         g_wav_bytes = 0;
         g_wav_dev = d;
         g_wav_rate = d->rate;
+        g_wav_ch = d->host_ch;
         if (g_wav) wav_header();
     }
     d->tone_left = getenv("MR_AUDIO_TONE") ? d->rate / 512 : 0;
     d->open = 1;
-    int index = (int)(d - g_ao), rate = d->rate, channels = d->channels, has_wave = d->wave != NULL, used_sdl = d->sdl;
+    int index = (int)(d - g_ao), rate = d->rate, channels = d->channels, host_ch = d->host_ch, has_wave = d->wave != NULL, used_sdl = d->sdl;
     LeaveCriticalSection(&g_lock);
     if (old) ao_waveOutClose(old_sdl, old);
     const char *n = guest_thread_name_of(GetCurrentThreadId());
     printf("nn::audio: OpenDefaultAudioOut [%d] (from guest %llx, thread \"%s\"): game asks %u Hz, %u channels -> %d Hz, %d channels, 16-bit, %s\n",
            index, (unsigned long long)c->import_from, n ? n : "?", want_rate, want_channels, rate, channels,
            has_wave ? (used_sdl ? "SDL audio open" : "waveOut device open") : "no host device");
+    if (host_ch == 6) printf("nn::audio: [%d] surround: the game's 6 channels go to the device (graphics.ini audio_output)\n", index);
     RET(0);
 }
 
@@ -531,9 +550,9 @@ static void audio_AppendAudioOutBuffer(Ctx *c) {      /* (AudioOut *, AudioOutBu
                 if ((d->total_appended & 63) == 0) fflush(hf);
             }
         }
-        if (g_wav && d == g_wav_dev && g_wav_bytes < (unsigned long long)WAV_SECONDS * (unsigned)g_wav_rate * 4) {
-            fwrite(s->pcm, 4, frames, g_wav);
-            g_wav_bytes += (unsigned long long)frames * 4;
+        if (g_wav && d == g_wav_dev && g_wav_bytes < (unsigned long long)WAV_SECONDS * (unsigned)g_wav_rate * 2 * (unsigned)g_wav_ch) {
+            fwrite(s->pcm, 2 * (size_t)d->host_ch, frames, g_wav);
+            g_wav_bytes += (unsigned long long)frames * 2 * (unsigned)d->host_ch;
         }
         if (d->wave) {
             if (d->started && d->heard && d->frames_submitted) {
@@ -545,7 +564,7 @@ static void audio_AppendAudioOutBuffer(Ctx *c) {      /* (AudioOut *, AudioOutBu
             d->frames_submitted += frames;
             memset(&s->hdr, 0, sizeof s->hdr);
             s->hdr.lpData = (LPSTR)s->pcm;
-            s->hdr.dwBufferLength = frames * 4;
+            s->hdr.dwBufferLength = frames * 2 * (unsigned)d->host_ch;
             MMRESULT wr = ao_waveOutPrepareHeader(d->sdl, d->wave, &s->hdr, sizeof s->hdr);
             if (wr == MMSYSERR_NOERROR) {
                 if ((wr = ao_waveOutWrite(d->sdl, d->wave, &s->hdr, sizeof s->hdr)) == MMSYSERR_NOERROR) s->prepared = 1;

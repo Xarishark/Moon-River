@@ -143,6 +143,10 @@ static const Row k_rows[] = {
      {"16:9", "screen"}, {"Centered (16:9)", "Full screen"}, 0},
     {"frame_time_overlay", "Performance overlay", "Shows FPS and average frame time of the last second at the top right of the picture.", NULL, "off", A_LIVE, 0,
      {"off", "on"}, {"Off", "On"}, 0},
+    {"audio_output", "Audio output", "Stereo: the game mixes down to two channels, as a console set to stereo. Surround: the game's own 5.1 mix goes to your sound device (fewer speakers get it mixed down). Applies at the next start.", "MR_AUDIO_CHANNELS", "stereo", A_RESTART, 0,
+     {"stereo", "surround"}, {"Stereo", "Surround (5.1)"}, 0},
+    {"volume", "Volume", "The game's loudness. 100 % is the game's own level; above it the loudest passages can distort. Heard when this panel closes.", NULL, "100", A_LIVE, 0,
+     {"0", "25", "50", "75", "100", "125", "150", "175", "200"}, {"Muted", "25 %", "50 %", "75 %", "100 %", "125 %", "150 %", "175 %", "200 %"}, 0},
     {"language", "Language", "The game's language. Auto follows your system display language. Applies at the next start.", "MR_LANGUAGE", "auto", A_RESTART, 0,
      {"auto", "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "nl", "ja", "ko", "zh-Hans", "zh-Hant", "ru"},
      {"Auto", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian", "Spanish", "Spanish (LatAm)", "Dutch", "Japanese", "Korean", "Chinese (Simp.)", "Chinese (Trad.)", "Russian"}, 0},
@@ -1216,7 +1220,7 @@ static void draw_panel_words(int W, int H, float s) {
     float top = g_page == 2 ? 94 * s : (g_page || nshow > 16) ? 76 * s : 96 * s;
     float avail = (band_y - (g_page == 2 ? 24 : (g_page || nshow > 16) ? 22 : 34) * s) - top;
     float rowh = vis_n > 0 ? avail / vis_n : 44 * s;
-    float maxh = g_page ? 34 * s : 44 * s, minh = g_page == 2 ? 24 * s : (g_page || nshow > 16) ? 19 * s : 28 * s;
+    float maxh = g_page ? 34 * s : 44 * s, minh = g_page == 2 ? 24 * s : (g_page || nshow > 16) ? 18 * s : 28 * s;      /* 18: the main page's 28 rows with HDR on (issue 36) */
     if (rowh > maxh) rowh = maxh;
     if (rowh < minh) rowh = minh;
     float rpx = rowh * (g_page ? 0.55f : 0.50f), vpx = rowh * (g_page ? 0.48f : 0.43f);
