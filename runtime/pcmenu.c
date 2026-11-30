@@ -114,7 +114,7 @@ static const Row k_rows[] = {
     {"resolution_scale", "Internal resolution", "The size the game renders at (720p is the console's docked size). Applies when this panel closes.", "MR_VK_SCALE", "1.0", A_SCALE, 0,
      {"0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0"},
      {"360p", "540p", "720p", "900p", "1080p", "1440p", "1800p", "4K"}, 0},
-    {"shadow_scale", "Shadow resolution", "Shadow map resolution multiplier (1\xC3\x97 native, 2\xC3\x97 high, 4\xC3\x97 ultra). Higher values sharpen shadows at extra GPU and VRAM cost. Applies when this panel closes.", "MR_SHADOW_SCALE", "1", A_SCALE, 0,
+    {"shadow_scale", "Shadow resolution", "Shadow map resolution multiplier. Higher values sharpen shadows at extra GPU and VRAM cost. Applies when this panel closes.", "MR_SHADOW_SCALE", "1", A_SCALE, 0,
      {"1", "2", "4"}, {"1\xC3\x97 (Native)", "2\xC3\x97 (High)", "4\xC3\x97 (Ultra)"}, 0},
     {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS or FSR 4. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 900p). DLAA, DLSS and FSR 4 need your own DLLs beside moon-river-launcher.exe, else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
      {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance", "dlaa", "dlss_quality", "dlss_balanced", "dlss_performance", "dlss_ultra_performance",
@@ -138,7 +138,7 @@ static const Row k_rows[] = {
     {"aspect", "Picture fit", "Keep shape: keeps aspect with bars. Stretch: fills window. Native: draws at monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+; applies at next start).", NULL, "keep", A_LIVE, 0,
      {"keep", "stretch", "wide"}, {"Keep shape", "Stretch", "Native"}, 0},
     {"aspect_ratio", "Aspect ratio", "The game's native aspect ratio. Auto matches your window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+. Applies at next start.", "RECOMPS_ASPECT", "16:9", A_RESTART, 0,
-     {"16:9", "auto", "16:10", "21:9", "32:9"}, {"16:9", "Auto", "16:10", "21:9", "32:9"}, 0},
+     {"16:9", "auto"}, {"16:9", "Auto"}, 0},
     {"hud_area", "HUD area", "Non-16:9 only. Centered (16:9): keeps HUD in the middle 16:9 area. Full screen: anchors HUD elements to the screen edges.", NULL, "screen", A_LIVE, 0,
      {"16:9", "screen"}, {"Centered (16:9)", "Full screen"}, 0},
     {"frame_time_overlay", "Performance overlay", "Shows FPS and average frame time of the last second at the top right of the picture.", NULL, "off", A_LIVE, 0,
@@ -152,7 +152,7 @@ static const Row k_rows[] = {
      {"Auto", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian", "Spanish", "Spanish (LatAm)", "Dutch", "Japanese", "Korean", "Chinese (Simp.)", "Chinese (Trad.)", "Russian"}, 0},
     {"button_prompts", "Button prompts", "Which buttons the game shows. Auto follows what you use, pad, keyboard or mouse. The others always show that set.", NULL, "auto", A_PROMPTS, 0,
      {"auto", "playstation", "xbox", "switch", "keyboard"}, {"Auto", "PlayStation", "Xbox", "Switch", "Keyboard"}, 0},
-    {"swap_confirm", "Swap Confirm", "Menus confirm with B and go back with A, and show it. Gameplay and the keyboard stay the same. This panel follows when it next opens.", NULL, "off", A_MENU_SWAP, 0,
+    {"swap_confirm", "Swap confirm", "Menus confirm with B and go back with A, and show it. Gameplay and the keyboard stay the same. This panel follows when it next opens.", NULL, "off", A_MENU_SWAP, 0,
      {"off", "on"}, {"Off", "On"}, 0},
     {"layout", "Face buttons", "Position: the right button acts as A, as on a Switch. Printed letter: the button marked A, Cross as A on PlayStation pads. Prompts follow.", NULL, "auto", A_LAYOUT, 0,
      {"auto", "positional", "labels"}, {"Auto", "Position", "Printed letter"}, 0},
@@ -353,7 +353,7 @@ static void menu_init(void) {                              /* the first opening:
         g_shown[i] = !r->optional || have;
         if ((g_cur[i] = find_val(i, v)) < 0) snprintf(g_raw[i], sizeof g_raw[i], "%s", v);
         g_start[i] = g_cur[i];
-        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "shadow_scale")) ? 2 : 0;
+        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "shadow_scale")) ? 2 : r->apply == A_SIZE && g_cur[i - 1] ? 3 : 0;   /* 3: not windowed (the window row is the one above) */
     }
     binds_load();
     if (!row_on(g_sel)) page_go(0, 0);
@@ -1356,6 +1356,7 @@ static void draw_panel_words(int W, int H, float s) {
         sc = C_GOLD; mark = 1;
     }
     else if (g_lock_why[g_sel] == 1) { snprintf(st_txt, sizeof st_txt, "Set by environment variable %s", k_rows[g_sel].env); sc = C_MUTE; }
+    else if (g_lock_why[g_sel] == 3) { snprintf(st_txt, sizeof st_txt, "Borderless and fullscreen use the monitor's size"); sc = C_MUTE; }
     else if (g_lock_why[g_sel] == 2) { snprintf(st_txt, sizeof st_txt, "Set by profile = low in graphics.ini"); sc = C_MUTE; }
     else if (row_restart(g_sel)) { snprintf(st_txt, sizeof st_txt, "Saved; applies %s", k_rows[g_sel].apply == A_SCALE ? "when this panel closes" : "at the next start"); sc = C_GOLD; mark = 1; }
     else if ((g_cur[g_sel] != g_start[g_sel] || (k_rows[g_sel].apply == A_PRESET && g_b_on != g_b_start_on)) && k_rows[g_sel].apply != A_QUIT && k_rows[g_sel].apply != A_PAGE && k_rows[g_sel].apply != A_KB_RESET) { snprintf(st_txt, sizeof st_txt, "Applied and saved"); sc = C_CYAN; mark = 2; }
@@ -1812,7 +1813,9 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     g_cur[i] = k;
     switch (r->apply) {
     case A_VSYNC: display_vsync_apply(); add_work(2); break;
-    case A_WINDOW: case A_SIZE: if (!display_window_apply()) g_nowin = 1; break;
+    case A_WINDOW: if (g_lock_why[i + 1] != 1) g_lock_why[i + 1] = k ? 3 : 0;      /* the size row below: borderless and fullscreen take the monitor's */
+        /* fallthrough */
+    case A_SIZE: if (!display_window_apply()) g_nowin = 1; break;
     case A_SCALE: if (!g_open) add_work(4); break;         /* (the panel: when it closes) */
     default: break;
     }

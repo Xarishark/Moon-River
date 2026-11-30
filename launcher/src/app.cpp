@@ -121,16 +121,16 @@ const std::vector<SettingDef>& setting_defs()
 		{"resolution_scale", "Internal resolution", "720p is the console's docked size.",
 			{{"0.5", "360p"}, {"0.75", "540p"}, {"1.0", "720p"}, {"1.25", "900p"}, {"1.5", "1080p"}, {"2.0", "1440p"}, {"2.5", "1800p"}, {"3.0", "4K"}},
 			1, "1.0"},
-		{"shadow_scale", "Shadow resolution", "Shadow map multiplier (1x native, 2x high, 4x ultra). Higher values use more GPU and VRAM.",
+		{"shadow_scale", "Shadow resolution", "Shadow map multiplier. Higher values use more GPU and VRAM.",
 			{{"1", "1x (Native)"}, {"2", "2x (High)"}, {"4", "4x (Ultra)"}}, 1, "1"},
 		{"hdr", "HDR", "Auto follows the desktop.", {{"auto", "Auto"}, {"off", "Off"}, {"on", "On"}}, 1},
 		{"hdr_paper_white", "HDR white", "The game's white with HDR on; Auto follows the desktop.",
 			{{"auto", "Auto"}, {"100", "100 nits"}, {"150", "150 nits"}, {"200", "200 nits"}, {"250", "250 nits"}, {"300", "300 nits"}, {"400", "400 nits"}}, 1},
 		{"hdr_peak", "HDR peak", "Your monitor's peak brightness, for the scene's lights.",
 			{{"auto", "Auto"}, {"400", "400 nits"}, {"600", "600 nits"}, {"800", "800 nits"}, {"1000", "1000 nits"}, {"1500", "1500 nits"}, {"2000", "2000 nits"}, {"4000", "4000 nits"}}, 1},
-		{"aspect", "Picture fit", "Keep aspect with bars, stretch to fill, or native monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+).", {{"keep", "Fixed 16:9"}, {"stretch", "Stretch"}, {"wide", "Native"}}, 1},
+		{"aspect", "Picture fit", "Keep aspect with bars, stretch to fill, or native monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+).", {{"keep", "Keep shape"}, {"stretch", "Stretch"}, {"wide", "Native"}}, 1},
 		{"aspect_ratio", "Aspect ratio", "Auto matches the window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+.",
-			{{"16:9", "16:9"}, {"auto", "Auto"}, {"16:10", "16:10"}, {"21:9", "21:9"}, {"32:9", "32:9"}}, 1, "16:9"},
+			{{"16:9", "16:9"}, {"auto", "Auto"}}, 1, "16:9"},
 		{"hud_area", "HUD area", "Non-16:9 only: keep the HUD centered in 16:9 or anchor to the full screen edges.", {{"16:9", "Centered (16:9)"}, {"screen", "Full screen"}}, 1, "screen"},
 		{"upscaler", "Upscaling", "DLSS and FSR 4 need your own DLLs beside moon-river-launcher.exe.",
 			{{"off", "Off"}, {"fsr3", "FSR 3 Native AA"}, {"fsr3_quality", "FSR 3 Quality"}, {"fsr3_balanced", "FSR 3 Balanced"}, {"fsr3_performance", "FSR 3 Performance"}, {"fsr3_ultra_performance", "FSR 3 Ultra Performance"},
@@ -196,6 +196,11 @@ std::string read_setting(const std::string& config, const SettingDef& d)
 	if (!std::strcmp(d.key, "size"))
 		return ini_get(ini, "", "width", "1280") + "x" + ini_get(ini, "", "height", "720");   // gfx_options.c's defaults
 	return ini_get(ini, d.section, d.key, default_value(d));
+}
+// borderless and fullscreen take the monitor's size, so the window size row is greyed out (pcmenu.c's lock 3)
+bool setting_off(const std::string& config, const SettingDef& d)
+{
+	return !std::strcmp(d.key, "size") && ini_get(config + d.file, "", "window", "windowed") != "windowed";
 }
 void write_setting(const std::string& config, const SettingDef& d, const std::string& value)
 {
@@ -459,6 +464,7 @@ void App::bind_model()
 		h.RegisterMember("index", &SettingRow::index);
 		h.RegisterMember("bump", &SettingRow::bump);
 		h.RegisterMember("changed", &SettingRow::changed);
+		h.RegisterMember("off", &SettingRow::off);
 	}
 	c.RegisterArray<std::vector<CheckRow>>();
 	c.RegisterArray<std::vector<StepRow>>();
@@ -1513,7 +1519,7 @@ void App::refresh_settings(int bumped)
 		const bool chg = n < 64 && session_changed[n];
 		settings.push_back({d.name, d.note, i >= 0 ? d.options[size_t(i)].second : v, int(n),
 			b == 0 ? Rml::String("none") : Rml::String("0.25s cubic-out bump-") + (b < 0 ? "l" : "r") + (std::abs(b) % 2 ? "-a" : "-b"),
-			chg});
+			chg, setting_off(paths.config, d)});
 	}
 	model.DirtyVariable("settings");
 
@@ -1560,6 +1566,8 @@ void App::step_setting(int index, int dir)
 	if (index < 0 || index >= int(defs.size()))
 		return;
 	const SettingDef& d = defs[size_t(index)];
+	if (setting_off(paths.config, d))
+		return;
 	write_setting(paths.config, d, d.options[size_t(next_option(d, read_setting(paths.config, d), dir))].first);
 	if (index < 64)
 	{

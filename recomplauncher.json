@@ -175,20 +175,20 @@
       "id": "resolution_scale", "label": "Internal resolution", "group": "Graphics",
       "help": "What the game renders at. 720p is the console's docked size.",
       "choices": [
-        { "label": "0.5x", "set": { "resolution_scale": "0.5" } },
-        { "label": "0.75x", "set": { "resolution_scale": "0.75" } },
+        { "label": "360p", "set": { "resolution_scale": "0.5" } },
+        { "label": "540p", "set": { "resolution_scale": "0.75" } },
         { "label": "720p", "set": { "resolution_scale": "1.0" } },
-        { "label": "1.25x", "set": { "resolution_scale": "1.25" } },
+        { "label": "900p", "set": { "resolution_scale": "1.25" } },
         { "label": "1080p", "set": { "resolution_scale": "1.5" } },
         { "label": "1440p", "set": { "resolution_scale": "2.0" } },
-        { "label": "2.5x", "set": { "resolution_scale": "2.5" } },
-        { "label": "2160p (4K)", "set": { "resolution_scale": "3.0" } }
+        { "label": "1800p", "set": { "resolution_scale": "2.5" } },
+        { "label": "4K", "set": { "resolution_scale": "3.0" } }
       ],
       "defaults": { "resolution_scale": "1.0" }
     },
     {
       "id": "shadow_scale", "label": "Shadow resolution", "group": "Graphics",
-      "help": "Shadow map multiplier (1x native, 2x high, 4x ultra). Higher values sharpen shadows at extra GPU and VRAM cost.",
+      "help": "Shadow map multiplier. Higher values sharpen shadows at extra GPU and VRAM cost.",
       "choices": [
         { "label": "1x (Native)", "set": { "shadow_scale": "1" } },
         { "label": "2x (High)", "set": { "shadow_scale": "2" } },
@@ -200,7 +200,7 @@
       "id": "aspect", "label": "Picture fit", "group": "Graphics",
       "help": "Keep aspect with bars, stretch to fill, or native monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+).",
       "choices": [
-        { "label": "Fixed 16:9", "set": { "aspect": "keep" } },
+        { "label": "Keep shape", "set": { "aspect": "keep" } },
         { "label": "Stretch", "set": { "aspect": "stretch" } },
         { "label": "Native", "set": { "aspect": "wide" } }
       ],
@@ -211,10 +211,7 @@
       "help": "Auto matches the window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+.",
       "choices": [
         { "label": "16:9", "set": { "aspect_ratio": "16:9" } },
-        { "label": "Auto", "set": { "aspect_ratio": "auto" } },
-        { "label": "16:10", "set": { "aspect_ratio": "16:10" } },
-        { "label": "21:9", "set": { "aspect_ratio": "21:9" } },
-        { "label": "32:9", "set": { "aspect_ratio": "32:9" } }
+        { "label": "Auto", "set": { "aspect_ratio": "auto" } }
       ],
       "defaults": { "aspect_ratio": "16:9" }
     },

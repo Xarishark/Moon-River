@@ -39,6 +39,7 @@ struct SettingRow {
 	int index = 0;
 	Rml::String bump = "none";   // the value's nudge animation after a change
 	bool changed = false;        // changed in this session (rendered in the warm accent)
+	bool off = false;            // does nothing now: the window's size when it is not windowed
 };
 struct MenuRow {
 	Rml::String label, desc, tag;
