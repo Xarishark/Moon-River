@@ -1,6 +1,12 @@
 /* [moonriver] issues 118 / 119: AMD FSR 3.1.4 temporal upscaling as native anti-aliasing (render size = output size).
  * Included at the end of nvn_vk.c (after nvn_vk_draw.c): one translation unit with the Vulkan back end.
  *
+ * [issue 42] Bayonetta 2 (this file came from Witch Time, whose triggers matched nothing here): the scene is RGBA8 (LDR,
+ * AMD's permutation without HDR), its camera is constant buffer 4 of the vertex stage (same rows as below), the jitter is a
+ * sub-pixel move of the viewport of every draw into the scene's colour and depth (nvn_vk_draw.c set_dynamic_state: equal to a
+ * jittered projection, no hook in the game), and FSR runs before the first draw that reads the finished scene into another
+ * target (the bloom's first downsample, else the composite into the window texture). The scene's alpha is kept.
+ *
  * The engine has no motion vectors it draws (its velocity passes are loaded but never bound: docs/STATUS.md "FSR 3.1"),
  * so the inputs are made here:
  *  - jitter: game_shim_eh.c h_cam_upload shifts the main camera's GPU copy (c3[16..47]) by a Halton(2,3) step of
@@ -147,7 +153,7 @@ static const char k_fsr_mv[] =
 static const char k_fsr_sharp[] =
     "#version 450\n#extension GL_EXT_samplerless_texture_functions : require\nlayout(local_size_x = 8, local_size_y = 8) in;\n"
     "layout(set = 0, binding = 0) uniform texture2D src;\nlayout(set = 0, binding = 1) writeonly uniform image2D dst;\n"
-    "layout(set = 0, binding = 2, std140) uniform U { vec4 k; } u;\n"
+    "layout(set = 0, binding = 2, std140) uniform U { vec4 k; } u;\nlayout(set = 0, binding = 3) uniform texture2D scn;\n"
     "vec3 ld(ivec2 p) {\n  vec3 c = max(texelFetch(src, clamp(p, ivec2(0), ivec2(u.k.yz) - 1), 0).rgb, vec3(0.0));\n"
     "  return c / (1.0 + max(c.r, max(c.g, c.b)));\n}\n"
     "void main() {\n  ivec2 p = ivec2(gl_GlobalInvocationID.xy);\n  if (p.x >= int(u.k.y) || p.y >= int(u.k.z)) return;\n"
@@ -158,8 +164,10 @@ static const char k_fsr_sharp[] =
     "  vec3 lv = max(-lo, hi);\n  float lobe = max(-0.1875, min(max(lv.r, max(lv.g, lv.b)), 0.0)) * u.k.x;\n"
     "  vec3 c = max((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), vec3(0.0));\n"
     "  c /= max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 65536.0);\n"
-    "  imageStore(dst, p, vec4(c, texelFetch(src, p, 0).a));\n}\n";
+    "  ivec2 sp = ivec2((vec2(p) + 0.5) * vec2(textureSize(scn, 0)) / u.k.yz);\n"      /* [issue 42] the scene's own alpha (AMD's output has 1.0) */
+    "  imageStore(dst, p, vec4(c, texelFetch(scn, sp, 0).a));\n}\n";
 
+static int g_fsr_ldr;                               /* [issue 42] the scene's colour is not HDR (set before fsr_setup compiles the passes) */
 static const char *fsr_file(const char *name) {
     for (size_t i = 0; i < sizeof k_fsr_files / sizeof k_fsr_files[0]; i++) if (!strcmp(k_fsr_files[i].name, name)) return k_fsr_files[i].text;
     return NULL;
@@ -183,7 +191,10 @@ static void fsr_emit(FsrStr *s, const char *name, int top) {
             if (q2) { const char *b = q2; while (b > q + 1 && b[-1] != '/') b--; char inc[96]; snprintf(inc, sizeof inc, "%.*s", (int)(q2 - b), b); fsr_emit(s, inc, 0); }
         } else if (strncmp(a, "#extension GL_GOOGLE_include_directive", 38)) {
             fsr_put(s, t, n);
-            if (top && !strncmp(a, "#version", 8)) { fsr_put(s, k_fsr_defs, sizeof k_fsr_defs - 1); top = 0; }
+            if (top && !strncmp(a, "#version", 8)) {
+                fsr_put(s, k_fsr_defs, sizeof k_fsr_defs - 1); top = 0;
+                if (g_fsr_ldr) { static const char ldr[] = "#undef FFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT\n#define FFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT 0\n"; fsr_put(s, ldr, sizeof ldr - 1); }      /* [issue 42] an RGBA8 scene */
+            }
         }
         t += n;
     }
@@ -223,7 +234,7 @@ static const FPass k_fpass[P_N] = {
                                                         U_(8, FI_FP16X1), C_(9, R_CB_FSR)}},
     {"ffx_fsr3upscaler_accumulate_pass.glsl", 13, {S_(0, FI_INFO), S_(1, FI_REACT), S_(2, FI_DMV), S_(3, R_UP_S), S_(4, FI_LUT), S_(5, FI_FDMIP1), S_(6, R_LUMA_C), S_(7, FI_FP16X1),
                                                   S_(8, R_COLOR), U_(9, R_UP_U), U_(10, FI_OUT), U_(11, FI_LOCKS), C_(12, R_CB_FSR)}},
-    {NULL, 3, {S_(0, FI_OUT), U_(1, FI_SHARP), C_(2, R_CB_SHARP)}},
+    {NULL, 4, {S_(0, FI_OUT), U_(1, FI_SHARP), C_(2, R_CB_SHARP), S_(3, R_COLOR)}},
 };
 #undef S_
 #undef U_
@@ -242,6 +253,7 @@ static struct {
     Tex *depth; float c3[64]; int cam_jit;           /* cam_jit: the c3 kept this frame carries our jitter ([1][2] != 0: Halton(k, 3) - 0.5 never is) */
     VkImageView col_view, depth_view; VkImageLayout col_layout, depth_layout;
     LONG64 runs, resets;
+    Tex *scene; LONG64 jit_frame; uint32_t jit_n; LONG64 skipped;      /* [issue 42] scene: the colour target of this frame's scene draws (with depth: depth_frame); jit_frame: draws of that frame had the jittered viewport; skipped: frames with a scene whose colour nothing read */
     int ow, oh, luw, luh; float oscale;            /* [issue 245] ow, oh: the output's size held over the game's resolution levels, of the picture's scale oscale; luw, luh: the output's size of the level of the last run (what the output's was before: the tonemap target's) */
 } F;
 
@@ -259,6 +271,7 @@ static float fsr_ratio(int mode) {
     return k[mode];
 }
 static int fsr_hdr(const VTex *vt) { return vt->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || vt->fmt == VK_FORMAT_R16G16B16A16_SFLOAT; }
+static int fsr_scene_fmt(const VTex *vt) { return fsr_hdr(vt) || vt->fmt == VK_FORMAT_R8G8B8A8_UNORM; }      /* [issue 42] Bayonetta 2 draws its scene in RGBA8 */
 static void fsr_off(const char *why) { if (F.ok >= 0) printf("nvn_vk_fsr: FSR is off: %s\n", why); F.ok = -1; game_fsr_w = game_fsr_h = 0; }
 
 static VkImageView fsr_view(VTex *vt, int lvl0, int nlvl) {
@@ -489,6 +502,7 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
         }
         if (fix && fmt_supported(of, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) uw = F.ow, uh = F.oh;
     }
+    if (F.ok == 0) g_fsr_ldr = !fsr_hdr(vc);
     if (F.ok == 0 && !fsr_setup()) { if (rs_render_scale() != rs_scale()) rs_apply(); return; }      /* a quality mode without FSR: the scene back at the picture's scale (fsr_ratio is 1 now) */
     pass_end();
     cmd_begin();
@@ -511,6 +525,7 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
     double vp[16], inv[16], mm[16];
     for (int i = 0; i < 16; i++) vp[i] = m[32 + i];
     for (int c = 0; c < 4; c++) { vp[c] -= jx * vp[12 + c]; vp[4 + c] -= jy * vp[12 + c]; }      /* without the jitter: row 0 / 1 -= j * row 3 */
+    if (F.jit_frame == F.frame) { jx += 2.0 * g_fsr_jit[0] / w; jy -= 2.0 * g_fsr_jit[1] / h; }      /* [issue 42] the viewport's move, as the NDC offset it equals (row 0 at y = +1) */
     float fwd[3] = {-m[8], -m[9], -m[10]}, pos[3] = {m[51], m[55], m[59]};
     int cut = 0;
     if (F.have_prev) {
@@ -534,7 +549,7 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
     {   /* AMD's constants (fsr3upscalerDispatch, setupDeviceDepthToViewSpaceDepthParams) */
         FsrConst *k = &F.k;
         double p11 = m[21], a = m[26], b = m[27], fovy = p11 > 0 ? 2.0 * atan(1.0 / p11) : 1.0;
-        double zn = a != 0 ? b / a : 0.1, zf = a + 1.0 != 0 ? b / (a + 1.0) : 5000.0;      /* [2][2] = -F/(F-N), [2][3] = -NF/(F-N) */
+        double zn = a != 0 ? b / a : 0.1, zf = a + 1.0 != 0 ? b / (a + 1.0) : 1e9;      /* [issue 42] Bayonetta 2's projection has no far plane ([2][2] = -1) */      /* [2][2] = -F/(F-N), [2][3] = -NF/(F-N) */
         if (!(zn > 0) || !(zf > zn)) { zn = 0.1; zf = 5000.0; }
         double t = tan(0.5 * fovy), asp = (double)w / h, q = zf / (zn - zf);
         k->previousFrameRenderSize[0] = k->renderSize[0]; k->previousFrameRenderSize[1] = k->renderSize[1];
@@ -597,8 +612,8 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
     F.res_index = (F.res_index + 1) % 16;
     }
     F.out = FI_OUT;
-    if (gfx_options()->sharpness > 0.0f) {         /* issue 119: after any of the three upscalers; the lobe's scale as FSR 2 has it, 2 stops down at 0 */
-        float u[4] = {exp2f(2.0f * gfx_options()->sharpness - 2.0f), (float)uw, (float)uh, 0.0f};
+    if (gfx_options()->sharpness > 0.0f || g_fsr_ldr) {      /* [issue 42] an RGBA8 scene: always, the pass also puts the scene's alpha back (sharpness 0: the picture unchanged) */         /* issue 119: after any of the three upscalers; the lobe's scale as FSR 2 has it, 2 stops down at 0 */
+        float u[4] = {gfx_options()->sharpness > 0.0f ? exp2f(2.0f * gfx_options()->sharpness - 2.0f) : 0.0f, (float)uw, (float)uh, 0.0f};
         F.cb_off[3] = fsr_ubo(u, sizeof u);
         fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);      /* DLSS's or FSR 4's write of FI_OUT */
         fsr_dispatch(P_SHARP, (uint32_t)(uw + 7) / 8, (uint32_t)(uh + 7) / 8);
@@ -618,6 +633,8 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
     /* the result into the scene's colour: the bloom reads it there (a 2 x 2 gather that needs the scene's size); at another size
      * the tonemap reads FI_OUT itself (fsr_up_view) and this is a linear reduction */
     VkImageSubresourceLayers sl = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    static int raw = -1; if (raw < 0) raw = getenv("MR_FSR_RAW") != NULL;      /* TEST ONLY: everything runs, the scene keeps its own (jittered) picture */
+    if (raw) { vt_layout(vc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); } else
     if (uw != w || uh != h) {
         if (fmt_supported(vc->fmt, VK_FORMAT_FEATURE_BLIT_DST_BIT) && rs_filter(fo) == VK_FILTER_LINEAR) {      /* shortcut: one linear step also above 2:1 (Ultra Performance): bloom may shimmer a little there; reduce in 2:1 steps if it shows */
             vt_layout(vc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -637,9 +654,9 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
         vkCmdCopyImage(R.cmd, fo->img, VK_IMAGE_LAYOUT_GENERAL, vc->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     }
     game_fsr_w = w; game_fsr_h = h;
-    if (F.runs++ == 0) printf("nvn_vk_fsr: first run at %dx%d to %dx%d (%d jitter phases) before a %s draw, jitter %.3f, %.3f px\n", w, h, uw, uh, game_fsr_phases, fx == FX_DOWN ? "bloom downsample" : "tonemap",
+    if (F.runs++ == 0) printf("nvn_vk_fsr: first run at %dx%d to %dx%d (%d jitter phases) before a %s, %s colour, jitter %.3f, %.3f px\n", w, h, uw, uh, game_fsr_phases, fx ? "draw into the window texture" : "draw that reads the scene", g_fsr_ldr ? "RGBA8" : "HDR",
                               (double)F.k.jitterOffset[0], (double)F.k.jitterOffset[1]);
-    else if (F.runs % 1800 == 0) printf("nvn_vk_fsr: %lld runs, %lld history resets, %lld tonemaps without FSR, jitter %.3f, %.3f px\n", (long long)F.runs, (long long)F.resets, (long long)F.missed, (double)F.k.jitterOffset[0], (double)F.k.jitterOffset[1]);
+    else if (F.runs % 1800 == 0) printf("nvn_vk_fsr: %lld runs, %lld history resets, %lld tonemaps without FSR, %lld scene frames without a draw that read the scene, jitter %.3f, %.3f px\n", (long long)F.runs, (long long)F.resets, (long long)F.missed, (long long)F.skipped, (double)F.k.jitterOffset[0], (double)F.k.jitterOffset[1]);
 }
 
 /* ---- issue 118, step 2: the dither. The depth pre-pass of fading objects (near the camera, LOD cross-fades: ZMap_*, 492 stages)
@@ -726,7 +743,7 @@ static VkImageView fsr_dither_view(int s, unsigned u, Tex *t, VTex *vt, const Vi
  * of the scene colour (the 2:1 bloom reads the scene colour at its own size, see fsr_run). In a frame FSR did not run, a linear
  * enlargement of the scene colour (counted: the 1800-run line). NULL: the game's image. */
 static VkImageView fsr_up_view(int s, Tex *t, VTex *vt, const View *view) {
-    if (s != 1 || t != F.col || !F.img[FI_OUT].vt || (F.luw == F.w && F.luh == F.h) || !R.prog[1] || stage_fx(&R.prog[1]->st[1]) != FX_GRAIN || !R.ncol || !R.col[0].tex || !fsr_want()) return NULL;
+    if (s != 1 || t != F.col || !F.img[FI_OUT].vt || (F.luw == F.w && F.luh == F.h) || !R.ncol || !R.col[0].tex || !fsr_want()) return NULL;
     Tex *c = R.col[0].tex;
     if (!rs_post_has(c) && !(c->vk && ((VTex *)c->vk)->post)) return NULL;      /* (a promoted target has no image until its pass) */
     EView e;
@@ -758,55 +775,52 @@ static int fsr_reads(VStage *fs, Tex *want) {      /* the fragment stage samples
 /* nvn_vk_draw.c draw_prepare, before its textures: notes the scene's draws (depth and camera), runs FSR at the first draw that
  * reads the finished scene (the first bloom downsample, or the tonemap) */
 static void fsr_draw(VStage *fs) {
-    if (!fsr_want()) return;
+    int jit = 0;
     Tex *c = R.ncol ? R.col[0].tex : NULL, *d = R.depth.tex;
+    if (!fsr_want()) goto out;
+    /* [issue 42] the jitter: every draw into the scene's depth (last frame's) at its size, with no colour (the pre-pass) or a colour of the scene's kind */
+    if (d && d == F.depth && F.depth_frame >= F.frame - 1 && !d->dead && F.ran == F.frame - 1 && (g_fsr_jit[0] != 0.0f || g_fsr_jit[1] != 0.0f) &&
+        (!c || (!c->dead && c->vk && c->b.width == d->b.width && c->b.height == d->b.height && fsr_scene_fmt(c->vk) && !wintex_is(c)))) { jit = 1; F.jit_frame = F.frame; }
     if (c && d && !c->dead && !d->dead && c->vk && d->vk && c->b.width == d->b.width && c->b.height == d->b.height && c->b.width >= 640 && !wintex_is(c)) {
         VTex *vc = c->vk, *vd = d->vk;
-        if (fsr_hdr(vc) && (vd->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vc->samples == 1 && vd->samples == 1) {      /* a draw of the scene (opaque or transparent) */
-            const Range *u = &R.ubo[0][0];
-            F.depth = d; F.depth_frame = F.frame;
-            if (u->addr && u->size >= 64 * 4) {
+        if (fsr_scene_fmt(vc) && (vd->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vc->samples == 1 && vd->samples == 1) {      /* a draw of the scene (opaque or transparent) */
+            if (F.depth_frame == F.frame && F.scene && c->b.width < F.scene->b.width) goto out;      /* a smaller scene of the same frame (half-size effects) */
+            F.depth = d; F.depth_frame = F.frame; F.scene = c;
+            for (int k = 0; k < 2; k++) {          /* the camera: constant buffer 3 (Witch Time) or 4 (Bayonetta 2) of the vertex stage */
+                const Range *u = &R.ubo[0][k];
+                if (!u->addr || u->size < 64 * 4) continue;
                 const float *q = (const float *)P(u->addr);
-                int jit = q[22] != 0.0f;      /* a perspective camera (projection row 3 = 0, 0, -1, 0); a jittered one wins over another in the frame */
-                if (q[28] == 0.0f && q[29] == 0.0f && q[30] < -0.5f && q[31] == 0.0f && (F.cam_frame != F.frame || jit || !F.cam_jit)) { memcpy(F.c3, q, sizeof F.c3); F.cam_frame = F.frame; F.cam_jit = jit; }
+                int jt = q[22] != 0.0f;      /* a perspective camera (projection row 3 = 0, 0, -1, 0); a jittered one wins over another in the frame */
+                if (q[28] == 0.0f && q[29] == 0.0f && q[30] < -0.5f && q[31] == 0.0f && q[44] * q[44] + q[45] * q[45] + q[46] * q[46] > 0.25f &&      /* [issue 42] and a view-projection with a perspective row: late draws of a frame bind a camera whose rows 32 .. 47 end in 0, 0, 0, 1 */
+                    (F.cam_frame != F.frame || (jt && !F.cam_jit))) {      /* the frame's first: the scene's own */ memcpy(F.c3, q, sizeof F.c3); F.cam_frame = F.frame; F.cam_jit = jt; break; }
             }
-            return;
+            goto out;
         }
     }
-    int fx = fs && R.prog[1] ? stage_fx(&R.prog[1]->st[1]) : 0;
-    if ((fx == FX_GRAIN || fx == FX_DOWN) && F.ran != F.frame && F.depth && F.depth_frame == F.frame && F.cam_frame == F.frame && !F.depth->dead)
-        for (int i = 0; i < fs->nsmp; i++) {
-            unsigned un = fs->smp[i].unit;
-            Tex *t = NULL; View view; SamplerParams sp;
-            if (un >= 32 || !(nvn_front_handle(R.tpool, R.spool, R.nvn_tex[1][un], &t, &view, &sp) & 1) || !t || t->dead || !t->vk) continue;
-            if (t != c && t->b.width == F.depth->b.width && t->b.height == F.depth->b.height && fsr_hdr(t->vk) && ((VTex *)t->vk)->samples == 1) { fsr_run(t, F.depth, fx); break; }
-        }
-    /* upscaling: the target of a tonemap that reads FSR's scene colour goes to the picture's scale (before this draw's pass) */
-    if (fx == FX_GRAIN && c && !c->dead && c->vk && !((VTex *)c->vk)->post && F.col && (F.luw != F.w || F.luh != F.h) && fsr_reads(fs, F.col)) rs_promote(c);
+    /* the first draw that reads the finished scene into another target: a smaller one (the bloom's first downsample) or the
+     * window texture (the composite). A target of the scene's own size is left alone: a copy made in the middle of the scene. */
+    if (fs && c && !c->dead && F.ran != F.frame && F.scene && F.depth && F.depth_frame == F.frame && F.cam_frame == F.frame && !F.depth->dead && !F.scene->dead && c != F.scene &&
+        (wintex_is(c) || c->b.width != F.scene->b.width || c->b.height != F.scene->b.height) && fsr_reads(fs, F.scene)) {
+        fsr_run(F.scene, F.depth, wintex_is(c));
+        goto out;
+    }
+    /* upscaling: a target of the scene's size that reads FSR's picture goes to the picture's scale (before this draw's pass) */
+    if (fs && c && !c->dead && c->vk && F.ran == F.frame && F.col && c != F.col && !((VTex *)c->vk)->post && (F.luw != F.w || F.luh != F.h) &&
+        c->b.width == F.col->b.width && c->b.height == F.col->b.height && fsr_reads(fs, F.col)) rs_promote(c);
+out:
+    if (jit != g_fsr_jit_draw) { g_fsr_jit_draw = jit; R.dyn_dirty = 1; }
 }
-/* Motion vectors, step 2 (mv_match.h). nvn_vk_draw.c draw_prepare: a draw of the depth pre-pass (the scene's depth, no colour)
- * whose vertex stage reads constant buffer 14, the object's bone palette or instance records: the block is kept for the next
- * frame. fsr_mv_last gives last frame's bytes of the same palette: the game library names the slot it was in
- * (game_mv_pairs, game_shim_eh.c h_palette_upload). The velocity pass (step 3, below) draws with them.
+/* Motion vectors, step 2. nvn_vk_draw.c draw_prepare: a draw into the scene's depth whose vertex stage reads the object's
+ * matrices: the block is kept for the next frame, and fsr_mv_block (below, [issue 42]) finds last frame's bytes of the same
+ * object. The velocity pass (step 3, below) draws with them.
  * TEST ONLY, MR_FSR_MVLOG=1: every 300 frames, how many blocks of the frame that ended have last frame's bytes, and how many
  * pre-pass draws take a vertex stream from a compute buffer or read a storage buffer in the vertex stage (no such draw has a
  * previous position from step 1 alone). */
-typedef struct { volatile uint64_t dst, prev; } GameMvPair;
-__declspec(dllimport) extern GameMvPair game_mv_pairs[1 << 16];
-static MvStore g_mv;
 static struct { int on, draws, blocks, paired, unnamed, gone, moved, cb_draws, ssbo_draws, replayed; } g_mvlog = {-1};
-static const uint8_t *fsr_mv_last(uint64_t addr, uint32_t size, int *why) {      /* why: 1 the game named no slot, 2 that slot was not drawn last frame */
-    const GameMvPair *p = &game_mv_pairs[(uint16_t)(((addr ^ 0) * 0x9e3779b97f4a7c15ull) >> 48)];      /* mv_hash(addr, 0) of game_shim_eh.c */
-    uint64_t d = p->dst, prev = p->prev;
-    if (d != addr || p->dst != addr || !prev) prev = addr;      /* not written since it was noted, or by other code: the same slot, if it was drawn last frame */
-    const uint8_t *b = mv_last(&g_mv, prev, size);
-    if (!b && prev == addr) { *why = 1; return NULL; }
-    *why = b ? 0 : 2;
-    return b;
-}
 /* Motion vectors, step 3: the velocity pass. A pre-pass draw whose palette changed since the last frame is drawn once more,
  * after the camera's vectors are made (fsr_run), into FI_MV: with the game's vertex stage translated to give last frame's
- * position too (mx_translate.c prev_cbufs: last frame's c3 and c14 at bindings 43 and 54), a fragment stage of ours, and a
+ * position too (mx_translate.c prev_cbufs: last frame's camera and object matrices at bindings 40 + n; [issue 42] Bayonetta 2:
+ * c4 and c5 or c8, see MV_CAM below; the colour pass's depth-writing draws are noted as well), a fragment stage of ours, and a
  * depth test for equality against the scene's depth, so only the pixels the object owns in the finished depth get its vector
  * (a pixel its pre-pass stage discarded holds another depth). The game's own draws and pipelines are not touched.
  * The draw is noted while the game's is prepared (fsr_mv_prepare before the ring's last uploads, fsr_mv_record with the
@@ -832,6 +846,22 @@ static MvPipe g_mvp[4096];                      /* shortcut: never emptied; a se
 static VkPipelineLayout g_mv_pl; static VkDescriptorSetLayout g_mv_dl; static VkShaderModule g_mv_fs[32];
 static MvCam g_mvcam[2];                           /* the pre-pass's camera (c3) of this frame and the last, by the frame's parity */
 static struct { MvDraw *d; int n, cap, open; Tex *depth; VkImageView dview; LONG64 frame; int pipes, bad; double pipe_ms; } g_mvd;      /* pipes, bad, pipe_ms: the pipeline thread's counts, for the log */
+/* [issue 42] Bayonetta 2: the camera is the vertex stage's constant buffer 4, an object's matrices (a 3 x 4 model matrix, then
+ * its bones) are buffer 5, or 8 for the stages that read that one. The game hands them out of a pool, at another address
+ * every frame, and names no slot (Witch Time's h_palette_upload has no twin here), so last frame's block is looked for by
+ * what the draw is (mv_match.h mv_pair). */
+#define MV_CAM 4u
+#define MV_PALS (1u << 5 | 1u << 8)
+#define MV_PREV (1u << MV_CAM | MV_PALS)
+static MvFr g_mvf[2];                              /* this frame's blocks and the last one's, by the frame's parity (mv_match.h mv_pair) */
+static const uint8_t *fsr_mv_block(uint64_t addr, uint32_t size, unsigned pal, int *fresh) {      /* notes the draw's block; last frame's, or NULL */
+    uint64_t key = ((uint64_t)size << 8 | pal) * 0x9e3779b97f4a7c15ull, vfp = 0xcbf29ce484222325ull;
+    for (int i = 0; i < 16; i++) if ((R.vi_streams >> i & 1) && R.vbuf[i].addr) {
+        key = (key ^ R.vbuf[i].addr) * 0x100000001b3ull;
+        vfp = fnv(vfp, P(R.vbuf[i].addr), R.vbuf[i].size < 256 ? (size_t)R.vbuf[i].size : 256);
+    }
+    return mv_pair(&g_mvf[F.frame & 1], &g_mvf[~F.frame & 1], F.frame, key, addr, vfp, size, P(addr), fresh);
+}
 static int fsr_mv_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("MR_FSR_MV"); on = !(e && !atoi(e)) && D.has_vids && fmt_supported(VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT); } return on; }
 
 /* the pipeline thread: one stage's velocity pipeline */
@@ -843,17 +873,18 @@ static void fsr_mv_build(MvJob *j) {
     in.stage = 0; in.code = j->data; in.code_len = j->code_len; in.cdata = j->cdata_size ? j->data + j->code_len : NULL; in.cdata_size = j->cdata_size;
     in.int_attrs = j->key[0]; in.sint_attrs = j->key[1]; in.int_tex = j->key[2]; in.sint_tex = j->key[3];
     in.target = 1; in.ssbo_base = 20; in.image_base = 32; in.wmask_binding = 38; in.loopdebug = vk_loopdebug();      /* as vstage_build, with no forced outputs */
-    in.prev_cbufs = 1u << 3 | 1u << 14; in.prev_base = 40;
+    in.prev_cbufs = MV_PREV; in.prev_base = 40;
     if (!mx_translate(&in, &out)) { g_mvd.bad++; InterlockedExchange(&mp->state, -1); return; }
-    VkShaderModule vm = (out.prev_cbufs >> 14 & 1) && !out.nsmp && !out.ssbos && !out.images && out.prev_loc < 32 ? module_from_glsl(0, out.glsl, "motion vectors, a vertex stage", &g_spv_unused) : NULL;
+    VkShaderModule vm = (out.prev_cbufs & MV_PALS) && !out.nsmp && !out.ssbos && !out.images && out.prev_loc < 32 ? module_from_glsl(0, out.glsl, "motion vectors, a vertex stage", &g_spv_unused) : NULL;
     free(out.glsl);
     if (!vm) { g_mvd.bad++; InterlockedExchange(&mp->state, -1); return; }
     if (!g_mv_fs[out.prev_loc]) {
-        char fs[700];
+        char fs[800];
         snprintf(fs, sizeof fs, "#version 460\nlayout(location = %d) in vec4 mx_prev;\nlayout(location = 0) out vec2 mv;\n"
                  "layout(push_constant) uniform PC { layout(offset = 16) vec4 sj; vec2 pj; };\n"      /* sj: width, height, this frame's NDC jitter; pj: last frame's (as k_fsr_mv) */
                  "void main() {\n  if (mx_prev.w <= 0.0) discard;\n  vec2 uv = gl_FragCoord.xy / sj.xy;\n  vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - sj.zw;\n"
-                 "  vec2 pn = mx_prev.xy / mx_prev.w - pj;\n  mv = vec2((pn.x - ndc.x) * 0.5, (ndc.y - pn.y) * 0.5);\n}\n", out.prev_loc);
+                 "  vec2 pn = mx_prev.xy / mx_prev.w - pj;\n  mv = vec2((pn.x - ndc.x) * 0.5, (ndc.y - pn.y) * 0.5);\n"
+                 "  if (dot(mv, mv) > 0.04) discard;\n}\n", out.prev_loc);      /* [issue 42] a fifth of the screen in a frame: a block paired with another object's (a twin that appeared this frame); the camera's vector stays */
         g_mv_fs[out.prev_loc] = module_from_glsl(1, fs, "motion vectors, the fragment stage", &g_spv_unused);
         if (!g_mv_fs[out.prev_loc]) { vkDestroyShaderModule(V.device, vm, NULL); g_mvd.bad++; InterlockedExchange(&mp->state, -1); return; }
     }
@@ -921,10 +952,10 @@ static MvPipe *fsr_mv_pipe(VStage *vs, VkFormat dfmt) {
     mp->id = vs->id; mp->dfmt = dfmt; mp->state = -1;
     if (vs->nsmp || vs->ssbos || vs->images || !ssrc_of(&src, R.prog[0], 0)) return NULL;
     if (!g_mv_pl) {                                /* one layout: the vertex stage's constant buffers 1 .. 17, last frame's c3 and c14 */
-        VkDescriptorSetLayoutBinding lb[19];
-        for (uint32_t n = 0; n < 19; n++) { VkDescriptorSetLayoutBinding b = {n < 17 ? n + 1 : n == 17 ? 43u : 54u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, NULL}; lb[n] = b; }
+        VkDescriptorSetLayoutBinding lb[20];        /* [issue 42] last frame's c4, c5 and c8 at 40 + n */
+        for (uint32_t n = 0; n < 20; n++) { VkDescriptorSetLayoutBinding b = {n < 17 ? n + 1 : n == 17 ? 40u + MV_CAM : n == 18 ? 45u : 48u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, NULL}; lb[n] = b; }
         VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; li.bindingCount = 19; li.pBindings = lb;
+        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; li.bindingCount = 20; li.pBindings = lb;
         VKC(vkCreateDescriptorSetLayout(V.device, &li, NULL, &g_mv_dl));
         VkPushConstantRange pr[2] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 16}, {VK_SHADER_STAGE_FRAGMENT_BIT, 16, 24}};
         VkPipelineLayoutCreateInfo pli = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -944,23 +975,27 @@ static MvPipe *fsr_mv_pipe(VStage *vs, VkFormat dfmt) {
 /* nvn_vk_draw.c draw_prepare, with the draw's buffers (the ring may still wrap): the pre-pass's block is noted, and when it
  * changed since the last frame the draw's last-frame blocks go into the ring */
 static int fsr_mv_prepare(VStage *vs, int tess, MvPrep *o) {
-    const Range *u = &R.ubo[0][11], *u3 = &R.ubo[0][0];
+    unsigned pal = vs->cbufs >> 5 & 1 ? 5 : 8;     /* (a stage that reads both: the bones are 5) */
+    const Range *u = &R.ubo[0][pal - 3], *u3 = &R.ubo[0][MV_CAM - 3];
     g_mvd.open = 0;
-    if (R.ncol || !(vs->cbufs >> 14 & 1) || !u->addr || u->size > MV_MAX_BLOCK || !fsr_want() || !fsr_scene_depth()) return 0;
-    int fresh = mv_note(&g_mv, u->addr, (uint32_t)u->size, P(u->addr)), why;
-    const uint8_t *last = fsr_mv_last(u->addr, (uint32_t)u->size, &why);
+    /* [issue 42] the pre-pass, and the draws of the scene's colour pass that write depth of their own (about 160 a frame in the
+     * prologue are in no pre-pass; a draw that only shades the pre-pass's pixels tests for equal depth and is left out) */
+    if (R.ncol && (R.col[0].tex != F.scene || F.depth_frame != F.frame || !(R.ds >> 1 & 1) || ((R.ds >> 4) & 15) == 3)) return 0;
+    if (!(vs->cbufs & MV_PALS) || (vs->cbufs & MV_PALS) == MV_PALS || !u->addr || !u->size || u->size > MV_MAX_BLOCK || !fsr_want() || !R.depth.tex || R.depth.tex != F.depth || F.depth_frame < F.frame - 1) return 0;      /* (the scene's depth as fsr_draw knows it, of any shape: 21:9 and 16:10 too) */
+    int fresh;
+    const uint8_t *last = fsr_mv_block(u->addr, (uint32_t)u->size, pal, &fresh);
     if (g_mvlog.on < 0) g_mvlog.on = getenv("MR_FSR_MVLOG") != NULL;
-    if (g_mvlog.on) { g_mvlog.draws++; if (fresh) { g_mvlog.blocks++; if (last) { g_mvlog.paired++; g_mvlog.moved += memcmp(last, P(u->addr), u->size) != 0; } else if (why == 1) g_mvlog.unnamed++; else g_mvlog.gone++; } }
-    if (!last || tess || !fsr_mv_on() || !u3->addr || !u3->size || u3->size > sizeof g_mvcam[0].b) return 0;
+    if (g_mvlog.on) { g_mvlog.draws++; if (fresh) { g_mvlog.blocks++; if (last) { g_mvlog.paired++; g_mvlog.moved += memcmp(last, P(u->addr), u->size) != 0; } else g_mvlog.gone++; } }
+    if (!last || tess || !fsr_mv_on() || !(vs->cbufs >> MV_CAM & 1) || !u3->addr || !u3->size || u3->size > sizeof g_mvcam[0].b) return 0;
     MvCam *cam = &g_mvcam[F.frame & 1], *pcam = &g_mvcam[~F.frame & 1];
     if (cam->frame != F.frame || !cam->n) { cam->frame = F.frame; cam->addr = u3->addr; cam->n = (uint32_t)u3->size; memcpy(cam->b, P(u3->addr), u3->size); }      /* the pre-pass's first camera is the scene's */
-    if (cam->addr != u3->addr || pcam->frame != F.frame - 1 || pcam->n < u3->size || !R.depth.tex->vk) return 0;
+    if ((cam->addr != u3->addr && (cam->n != u3->size || memcmp(cam->b, P(u3->addr), u3->size))) || pcam->frame != F.frame - 1 || pcam->n < u3->size || !R.depth.tex->vk) return 0;
     {   static int all = -1;                       /* TEST ONLY: MR_FSR_MV_ALL=1 draws the ones that did not move too: their vectors must equal the camera's */
         if (all < 0) all = getenv("MR_FSR_MV_ALL") != NULL;
         if (!all && !memcmp(last, P(u->addr), u->size)) return 0; }      /* it did not move: the camera's vector is exact */
     MvPipe *mp = fsr_mv_pipe(vs, ((VTex *)R.depth.tex->vk)->fmt);
     if (!mp) return 0;
-    o->pipe = mp->p; o->prev = mp->prev;
+    o->pipe = mp->p; o->prev = mp->prev; o->pal = pal;
     o->p14 = ring_raw(last, u->size); o->n14 = (uint32_t)u->size;
     if (pcam->ring_frame != F.frame || pcam->ring_gen != R.gen) { pcam->ring_off = ring_raw(pcam->b, pcam->n); pcam->ring_gen = R.gen; pcam->ring_frame = F.frame; }
     o->p3 = pcam->ring_off; o->n3 = pcam->n;
@@ -981,8 +1016,9 @@ static void fsr_mv_record(const MvPrep *q, VStage *vs, const BufRef *bufs, uint3
         if (!b->zero && b->buf != R.ring) return;
         e->b[e->nb].binding = n; e->b[e->nb].buf = b->zero ? R.zero : b->buf; e->b[e->nb].off = b->zero ? 0 : b->off; e->b[e->nb].range = b->zero ? 65536 : b->size; e->nb++;
     }
-    e->b[e->nb].binding = 54; e->b[e->nb].buf = R.ring; e->b[e->nb].off = q->p14; e->b[e->nb].range = q->n14; e->nb++;
-    if (q->prev >> 3 & 1) { e->b[e->nb].binding = 43; e->b[e->nb].buf = R.ring; e->b[e->nb].off = q->p3; e->b[e->nb].range = q->n3; e->nb++; }
+    if (!(q->prev >> q->pal & 1)) return;          /* (the stage's position does not read the block that moved) */
+    e->b[e->nb].binding = 40 + q->pal; e->b[e->nb].buf = R.ring; e->b[e->nb].off = q->p14; e->b[e->nb].range = q->n14; e->nb++;
+    if (q->prev >> MV_CAM & 1) { e->b[e->nb].binding = 40 + MV_CAM; e->b[e->nb].buf = R.ring; e->b[e->nb].off = q->p3; e->b[e->nb].range = q->n3; e->nb++; }
     e->vnb = vnb; e->vna = vna;
     memcpy(e->vbd, vbd, vnb * sizeof *vbd); memcpy(e->vad, vad, vna * sizeof *vad); memcpy(e->vb, vb, vnb * sizeof *vb); memcpy(e->vo, vo, vnb * sizeof *vo);
     for (int i = 0; i < 16; i++) if (vkept[i] && vkept[i]->busy < R.serial + 256) vkept[i]->busy = R.serial + 256;      /* a kept buffer dropped before the pass stays until it has run (vrc_collect) */
@@ -1014,6 +1050,7 @@ static int fsr_mv_pass(Tex *depth, VTex *vd, int w, int h) {
     if (!n || !(F.img[FI_MV].vt->storage & 2)) return 0;
     float pc[6] = {(float)w, (float)h, 0, 0, 0, 0};
     mv_jitter(cam->b, w, h, &pc[2]); mv_jitter(pcam->b, w, h, &pc[4]);
+    if (F.jit_frame == F.frame) { pc[2] += 2.0f * g_fsr_jit[0] / (float)w; pc[3] -= 2.0f * g_fsr_jit[1] / (float)h; }      /* [issue 42] this frame's viewport jitter (the replayed draws have it); last frame's position comes without any */
     fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     vt_layout(vd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, da = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1065,9 +1102,9 @@ static int fsr_mv_pass(Tex *depth, VTex *vd, int w, int h) {
 /* TEST ONLY (MR_FSR_MVDUMP=<frame>): FI_MV of that frame before and after the velocity pass, raw RG16F rows, as
  * mv_<frame>_<0|1>_<width>x<height>.bin in MR_SHOT_DIR (or here). One GPU wait. */
 static void fsr_mv_dump(Tex *depth, VTex *vd, int w, int h) {
-    static LONG64 at = -2;
-    if (at == -2) at = getenv("MR_FSR_MVDUMP") ? atoll(getenv("MR_FSR_MVDUMP")) : -1;
-    if (F.frame != at) { fsr_mv_pass(depth, vd, w, h); return; }
+    static LONG64 at = -2, to;
+    if (at == -2) { const char *e = getenv("MR_FSR_MVDUMP"); at = e ? atoll(e) : -1; to = e && strchr(e, ',') ? atoll(strchr(e, ',') + 1) : at; }      /* <frame> or <first>,<last> */
+    if (F.frame < at || F.frame > to) { fsr_mv_pass(depth, vd, w, h); return; }
     VMem m[2]; VkBuffer b[2];
     VkBufferImageCopy c; memset(&c, 0, sizeof c);
     c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; c.imageSubresource.layerCount = 1; c.imageExtent.width = (uint32_t)w; c.imageExtent.height = (uint32_t)h; c.imageExtent.depth = 1;
@@ -1086,7 +1123,7 @@ static void fsr_mv_dump(Tex *depth, VTex *vd, int w, int h) {
         if (f) { fwrite(m[k].map, 4, (size_t)w * h, f); fclose(f); }
         vkDestroyBuffer(V.device, b[k], NULL); vmem_free(m[k]);
     }
-    printf("nvn_vk_fsr: TEST: motion vectors of frame %lld written (%dx%d, %d velocity draws)\n", (long long)F.frame, w, h, drawn);
+    printf("nvn_vk_fsr: TEST: motion vectors of frame %lld written (%dx%d, %d velocity draws), presented frame %lld\n", (long long)F.frame, w, h, drawn, (long long)nvn_front_frame_next());
     cmd_begin();
 }
 /* TEST ONLY: nvn_vk_draw.c draw_prepare, after the vertex streams */
@@ -1094,8 +1131,8 @@ static void fsr_mv_streams(int from_cb, VStage *vs) { if (g_mvlog.on > 0 && !R.n
 /* nvn_vk_draw.c, at shutdown (the GPU is idle; the images went with the others) */
 static void fsr_shutdown(void) {
     fg_shutdown(); dlss_shutdown(); fsr4_shutdown();
-    for (int i = 0; i < 2; i++) { free(g_mv.s[i].b); free(g_mv.s[i].d); }
-    memset(&g_mv, 0, sizeof g_mv);
+    for (int i = 0; i < 2; i++) { free(g_mvf[i].e); free(g_mvf[i].d); }
+    memset(g_mvf, 0, sizeof g_mvf);
     if (g_mvj_thread) {                            /* the pipeline thread first: it uses the device */
         EnterCriticalSection(&g_mvj_lock); g_mvj_quit = 1; LeaveCriticalSection(&g_mvj_lock); WakeConditionVariable(&g_mvj_cv);
         WaitForSingleObject(g_mvj_thread, INFINITE); CloseHandle(g_mvj_thread); g_mvj_thread = NULL; g_mvj_quit = 0;
@@ -1128,6 +1165,13 @@ static void fsr_present(void) {
         g_mvlog.draws = g_mvlog.blocks = g_mvlog.paired = g_mvlog.unnamed = g_mvlog.gone = g_mvlog.moved = g_mvlog.cb_draws = g_mvlog.ssbo_draws = g_mvlog.replayed = 0;
     }
     dlss_present(); fsr4_present();
-    mv_flip(&g_mv);
+    if (F.depth_frame == F.frame && F.cam_frame == F.frame && F.ran != F.frame && fsr_want()) F.skipped++;
+    if (F.ran == F.frame && fsr_want()) {         /* [issue 42] the next frame's jitter: AMD's Halton(2, 3) sequence (ffxFsr3UpscalerGetJitterOffset), in pixels of the scene's image */
+        int k = (int)(F.jit_n++ % (uint32_t)(game_fsr_phases > 0 ? game_fsr_phases : 8)) + 1;
+        float h2 = 0.0f, h3 = 0.0f, f = 1.0f;
+        for (int i = k; i > 0; i /= 2) { f /= 2.0f; h2 += f * (float)(i % 2); }
+        f = 1.0f; for (int i = k; i > 0; i /= 3) { f /= 3.0f; h3 += f * (float)(i % 3); }
+        g_fsr_jit[0] = h2 - 0.5f; g_fsr_jit[1] = h3 - 0.5f;
+    } else g_fsr_jit[0] = g_fsr_jit[1] = 0.0f;
     F.frame++;
 }

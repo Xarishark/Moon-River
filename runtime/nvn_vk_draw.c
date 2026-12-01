@@ -1494,7 +1494,10 @@ static VTex *vt_get2(Tex *t, int sync) {
                 if (vt->w < 1) vt->w = 1; if (vt->h < 1) vt->h = 1;
                 vt->shadow = 1;
             } else {
-                vt->post = (gw == g_rs_bw && gh == g_rs_bh) || rs_post_has(t);      /* [moonriver] issue 118: the window's size (window textures, UI captures, a movie's Y plane) and the tonemap's targets */
+                /* [moonriver] issue 118: the window's size (window textures, a movie's Y plane) and the tonemap's targets.
+                 * [issue 42] Bayonetta 2 draws its 3D scene at the window's size too: its colour (RGBA8), depth and linear depth
+                 * (R32F) are of the scene's scale unless the image is a window texture, or an upscaler mode would draw nothing smaller */
+                vt->post = (gw == g_rs_bw && gh == g_rs_bh && (wintex_is(t) || !(vt->fmt == VK_FORMAT_R8G8B8A8_UNORM || vt->fmt == VK_FORMAT_R32_SFLOAT || (vt->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)))) || rs_post_has(t);
                 rs_size(gw, gh, vt->post, &vt->w, &vt->h);
             }
             vt->rs = 1; vt->sx = (float)vt->w / (float)gw; vt->sy = (float)vt->h / (float)gh;
@@ -2498,6 +2501,7 @@ static uint32_t stage_fnv(Stage *st) {
     return st->code_fnv;
 }
 static int g_filter_draw;
+static int g_fsr_jit_draw; static float g_fsr_jit[2];      /* [issue 42] this draw is of the 3D scene while the upscaler runs: its viewport is moved by the frame's jitter, in image pixels (nvn_vk_fsr.c fsr_draw, fsr_present) */
 /* [moonriver] The game's dither (objects near the camera fade through a screen-door pattern): the fragment stage samples a
  * small tiled texture at gl_FragCoord / its size and discards against it. On a scaled image gl_FragCoord is given in the
  * game's pixels (mx_fcs), so at a ratio that is not a whole number (21:9: 1600 game pixels over 2100) neighbouring pixels
@@ -2698,6 +2702,7 @@ static void set_dynamic_state(void) {
     if (sx > R.pass_w) sx = R.pass_w; if (sy > R.pass_h) sy = R.pass_h;
     if (sw > R.pass_w - sx) sw = R.pass_w - sx; if (sh > R.pass_h - sy) sh = R.pass_h - sy;
     n.sc.offset.x = sx; n.sc.offset.y = sy; n.sc.extent.width = (uint32_t)(sw > 0 ? sw : 0); n.sc.extent.height = (uint32_t)(sh > 0 ? sh : 0);
+    if (g_fsr_jit_draw) { n.vp.x += g_fsr_jit[0]; n.vp.y += g_fsr_jit[1]; }      /* [issue 42] the same as a jittered projection, with no hook in the game */
     if (g_filter_draw) { float k = rs_xstretch(); n.vp.x -= n.vp.width * (k - 1.0f) * 0.5f; n.vp.width *= k; }      /* [moonriver] the screen filter (stage_fnv) */
     if (g_movie_draw && R.pass_w > 0 && R.pass_h > 0) {      /* [moonriver] the movie in a centred 16:9 box (resolve_sampler) */
         int bw = R.pass_w, bh = R.pass_h;
@@ -4601,7 +4606,7 @@ static uint64_t c2_ref(int s) {
 }
 static LONG64 g_tess_draws, g_tess_pipes;          /* [moonriver] */
 /* [moonriver] motion vectors (nvn_vk_fsr.c, the velocity pass): a pre-pass draw noted for a second draw into FSR's motion vectors */
-typedef struct { void *pipe; uint32_t prev, n14, n3; uint64_t p14, p3; } MvPrep;
+typedef struct { void *pipe; uint32_t prev, n14, n3, pal; uint64_t p14, p3; } MvPrep;      /* pal: the constant buffer of the object's matrices ([issue 42] Bayonetta 2: 5 or 8) */
 static int fsr_mv_prepare(VStage *vs, int tess, MvPrep *o);
 static void fsr_mv_record(const MvPrep *q, VStage *vs, const BufRef *bufs, uint32_t vnb, const VkVertexInputBindingDescription2EXT *vbd, uint32_t vna, const VkVertexInputAttributeDescription2EXT *vad,
                           const VkBuffer *vb, const VkDeviceSize *vo, VRes **vkept, int from_cb);
@@ -5033,9 +5038,9 @@ static int draw_prepare(unsigned prim) {
         printf("DLD f%lld #%lld prim=%u vs=#%d fs=#%d vsrc=%016llx fsrc=%016llx nattr=%d vattr=", fr, n++, prim, R.prog[0] ? R.prog[0]->serial : -1, R.prog[1] ? R.prog[1]->serial : -1,
                (unsigned long long)vs->h, fs ? (unsigned long long)fs->h : 0ull, R.nattr);
         for (int i = 0; i < R.nattr && i < 16; i++) printf("%x:%u%s", R.vattr[i] & 0xff, (R.vattr[i] >> 14) & 0xffff, i + 1 < R.nattr ? "," : "");
-        printf(" ds=%llx blend_on=%x b0=%u,%u,%u,%u,%u,%u logic=%u chanmask=%x alpha=%d,%g poly=%u,%u,%u,%u pass=%dx%d rs=%d ncol=%d cfmt=0x%x depth=%d dfmt=0x%x vp=%g,%g,%g,%g sc=%d,%d,%d,%d(%d) ubo=",
+        printf(" ds=%llx blend_on=%x b0=%u,%u,%u,%u,%u,%u logic=%u chanmask=%x alpha=%d,%g poly=%u,%u,%u,%u pass=%dx%d rs=%d ncol=%d cfmt=0x%x ct=%p depth=%d dfmt=0x%x dt=%p vp=%g,%g,%g,%g sc=%d,%d,%d,%d(%d) ubo=",
                (unsigned long long)R.ds, R.blend_on, R.blend[0][0], R.blend[0][1], R.blend[0][2], R.blend[0][3], R.blend[0][4], R.blend[0][5], R.logic, R.chanmask, R.alpha_func, R.alpha_ref,
-               R.poly[0], R.poly[1], R.poly[2], R.poly[3], R.pass_w, R.pass_h, R.pass_rs, R.ncol, R.ncol && R.col[0].tex ? R.col[0].tex->b.format : 0, R.depth.tex != NULL, R.depth.tex ? R.depth.tex->b.format : 0,
+               R.poly[0], R.poly[1], R.poly[2], R.poly[3], R.pass_w, R.pass_h, R.pass_rs, R.ncol, R.ncol && R.col[0].tex ? R.col[0].tex->b.format : 0, (void *)(R.ncol ? R.col[0].tex : NULL), R.depth.tex != NULL, R.depth.tex ? R.depth.tex->b.format : 0, (void *)R.depth.tex,
                R.viewport[0], R.viewport[1], R.viewport[2], R.viewport[3], R.scissor[0], R.scissor[1], R.scissor[2], R.scissor[3], R.have_scissor);
         for (int s = 0; s < (fs ? 2 : 1); s++) { VStage *v = s ? fs : vs; printf("  %s stage: ssbos 0x%x written 0x%x cbufs 0x%x images 0x%x from_rec %d\n", s ? "fs" : "vs", v->ssbos, v->ssbo_w, v->cbufs, v->images, v->from_rec); for (unsigned k = 0; k < 16; k++) if (v->ssbos >> k & 1) drawlog_ssbo(s ? "fs" : "vs", (int)k, R.ssbo[s][k], (int)(v->ssbo_w >> k & 1)); }      /* [moonriver] */
         for (int s = 0; s < (fs ? 2 : 1); s++) { VStage *v = s ? fs : vs; Stage *st = &R.prog[s]->st[s];
