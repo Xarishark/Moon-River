@@ -1017,6 +1017,9 @@ static float rs_extra_scale(float base) {           /* MR_VK_CLOUD_SCALE=<cap>: 
 }
 static int rs_window_class(int w, int h) {
     for (int k = 0; k < 7; k++) if (w == g_rs_bw >> k && h == g_rs_bh >> k) return 1;
+    /* issue #44: Bayonetta 2's bloom target, 320x176 (a quarter, its height cut to 16s: 2.3 % off the window's shape), stayed at
+     * the game's size: the bloom of a 4K scene was taken from 1 texel in 8 x 8 and shimmered. Above 1.0 only (below, a smaller bloom is coarser) */
+    if (w == g_rs_bw >> 2 && h == (g_rs_bh >> 2 & ~15) && rs_render_scale() > 1.0f) return 1;
     if (w < 40 || h < 22) return 0;
     double a = (double)w / h, b = (double)g_rs_bw / g_rs_bh;
     return a > b * 0.985 && a < b * 1.015;
