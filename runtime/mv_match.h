@@ -36,4 +36,34 @@ static const uint8_t *mv_last(const MvStore *m, uint64_t addr, uint32_t size) {
     int i = addr ? mv_find(p, addr) : -1;
     return i >= 0 && p->b[i].size >= size ? p->d + p->b[i].off : NULL;
 }
+/* [issue 42] Bayonetta 2 hands an object's matrices out of a pool, at another address every frame, and names no slot. Last
+ * frame's block is looked for by what the draw is: `key` (its vertex streams' addresses, the block's size and buffer number)
+ * and `vfp` (a fingerprint of its first vertices: an effect writes them anew every frame and has no last position of this
+ * kind), and of those the block closest to this frame's over all of its floats: two of one enemy each find their own, also
+ * when their draw order changes, and so do the parts of one model, which share its vertex streams and their first matrices. */
+typedef struct { uint64_t key, addr, vfp; uint32_t size; size_t off; } MvE;
+typedef struct { MvE *e; int n, cap; uint8_t *d; size_t len, dcap; long long frame; } MvFr;
+/* Notes the block in `cur` (emptied when it holds another frame's; once per key and address, *fresh says it was now) and
+ * returns last frame's block of the same object out of `prev`, NULL when there is none. */
+static const uint8_t *mv_pair(MvFr *cur, const MvFr *prev, long long frame, uint64_t key, uint64_t addr, uint64_t vfp, uint32_t size, const uint8_t *now, int *fresh) {
+    if (cur->frame != frame) { cur->frame = frame; cur->n = 0; cur->len = 0; }
+    int have = 0;
+    for (int i = 0; i < cur->n && !have; i++) have = cur->e[i].key == key && cur->e[i].addr == addr;
+    *fresh = !have;
+    if (!have) {
+        if (cur->n == cur->cap) { cur->cap = cur->cap ? cur->cap * 2 : 256; cur->e = realloc(cur->e, (size_t)cur->cap * sizeof *cur->e); }
+        if (cur->len + size > cur->dcap) { cur->dcap = (cur->len + size) * 2; cur->d = realloc(cur->d, cur->dcap); }
+        memcpy(cur->d + cur->len, now, size);
+        cur->e[cur->n++] = (MvE){key, addr, vfp, size, cur->len}; cur->len += size;
+    }
+    if (prev->frame != frame - 1) return NULL;
+    const uint8_t *best = NULL; float bd = 0;
+    for (int i = 0; i < prev->n; i++) {            /* shortcut: linear, a few hundred blocks a frame; a hash by key if a scene has thousands */
+        if (prev->e[i].key != key || prev->e[i].vfp != vfp || prev->e[i].size != size) continue;
+        const uint8_t *q = prev->d + prev->e[i].off; float dsum = 0, a, b;
+        for (uint32_t k = 0; k < size / 4 && (!best || dsum < bd); k++) { memcpy(&a, now + k * 4, 4); memcpy(&b, q + k * 4, 4); dsum += a > b ? a - b : b - a; }
+        if (!best || dsum < bd) { best = q; bd = dsum; }
+    }
+    return best;
+}
 #endif
