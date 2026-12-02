@@ -76,16 +76,19 @@ int main(void) {
     free(txt);
 
     /* 5. Mouse camera settings persist under [keyboard] without colliding with [general] */
+    assert(nnpad_mouse_spin() == 1);
     assert(nnpad_mouse_cam_set("off") == 1);
     assert(nnpad_mouse_sens_set("2.0") == 1);
     assert(nnpad_mouse_inv_set("on") == 1);
+    assert(nnpad_mouse_spin_set("off") == 1);
     float sens = 0.0f; int inv = 0;
     assert(nnpad_mouse_cfg(&sens, &inv) == 0);
-    assert(fabsf(sens - 2.0f) < 0.01f && inv == 1);
+    assert(fabsf(sens - 2.0f) < 0.01f && inv == 1 && nnpad_mouse_spin() == 0);
     txt = slurp(ini);
     assert(strstr(txt, "mouse_camera = off\r\n") != NULL);
     assert(strstr(txt, "mouse_sensitivity = 2.0\r\n") != NULL);
     assert(strstr(txt, "mouse_invert_y = on\r\n") != NULL);
+    assert(strstr(txt, "mouse_spin = off\r\n") != NULL);
     free(txt);
 
     /* 6. Extra keys: Mouse 5, Num 7, F6, Del (0x2E), semicolon (0xBA) round-trip through parse_vk */
@@ -103,7 +106,7 @@ int main(void) {
     assert(nnpad_kb_is_default() == 1);
     assert(nnpad_kb_vk(0) == nnpad_kb_default_vk(0));
     assert(nnpad_kb_vk(8) == nnpad_kb_default_vk(8));
-    assert(nnpad_mouse_cfg(&sens, &inv) == 1 && fabsf(sens - 1.0f) < 0.01f && inv == 0);
+    assert(nnpad_mouse_cfg(&sens, &inv) == 1 && fabsf(sens - 1.0f) < 0.01f && inv == 0 && nnpad_mouse_spin() == 1);
 
     /* 8. Section isolation & LF preservation: a minimal LF file with a [device] section after [keyboard] */
     spit(ini, "[general]\nlayout = auto\n[keyboard]\nX = MOUSE1\n[device 1234]\nname = Pad\n");

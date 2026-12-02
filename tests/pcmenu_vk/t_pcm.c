@@ -25,6 +25,8 @@ int nnpad_mouse_cfg(float *s, int *i) { if (s) *s = 1.0f; if (i) *i = 0; return 
 int nnpad_mouse_cam_set(const char *v) { (void)v; return 1; }
 int nnpad_mouse_sens_set(const char *v) { (void)v; return 1; }
 int nnpad_mouse_inv_set(const char *v) { (void)v; return 1; }
+int nnpad_mouse_spin(void) { return 1; }
+int nnpad_mouse_spin_set(const char *v) { (void)v; return 1; }
 const char *nnpad_prompts_setting(void) { return "auto"; }
 int nnpad_prompts_set(const char *v) { (void)v; return 1; }
 const char *nnpad_menu_swap_setting(void) { return "off"; }
