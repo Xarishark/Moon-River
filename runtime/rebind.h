@@ -2,7 +2,7 @@
  *
  * A custom layout is a bijection r[16] over Nintendo Pro Controller buttons:
  *   r[b] = physical Pro button index that triggers Type A's logical button b.
- * Menus keep their own buttons; only gameplay input and
+ * Menus keep their own buttons (and swap_confirm); only gameplay input and
  * gameplay prompts follow r[]. Keyboard & mouse bindings stay in [keyboard] of
  * controllers.ini, so r[] is only active when a controller is in use.
  *

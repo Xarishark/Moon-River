@@ -45,7 +45,7 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
   Hor+ 3D rendering, widened post-effect / DoF buffers, centered 16:9 HUD & menus, and 16:9 letterboxed movies.
 - **HDR output** (`hdr = auto | on | off`, HDR10 / scRGB, configurable paper white and peak brightness).
 - **In-game PC Settings panel** (`F1` or `Start + Select` on controller): live display, resolution, VSync, HDR, picture
-  fit, controller prompt/layout settings, and Quit to desktop.
+  fit, controller prompt and confirm settings, and Quit to desktop.
 - **Controller & keyboard/mouse input** via SDL3, with automatic button prompt mods (`mods/`) and printed-letter face
   button prompt & action-ring rotation fixes.
 - **Cutscene stability fixes**: safely releases and rebinds actors deleted mid-cutscene while respecting package unload

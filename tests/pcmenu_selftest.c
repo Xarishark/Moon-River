@@ -8,7 +8,7 @@
 
 volatile LONG g_guest_frozen, g_display_close;
 static int g_vsync_applied, g_win_applied;
-void nnhid_menu_read(uint64_t *b, int *lx, int *ly) { *b = 0; *lx = *ly = 0; }
+void nnhid_menu_read(uint64_t *b, int *lx, int *ly, int swap_ab) { (void)swap_ab; *b = 0; *lx = *ly = 0; }
 int nnhid_menu_key(int vk) { (void)vk; return 0; }
 static int g_any_vk;
 int nnhid_menu_any_vk(void) { return g_any_vk; }
@@ -28,9 +28,10 @@ int nnpad_mouse_inv_set(const char *val) { g_minv = !strcmp(val, "on"); return 1
 static const char *g_prompts = "playstation";
 const char *nnpad_prompts_setting(void) { return g_prompts; }
 int nnpad_prompts_set(const char *val) { g_prompts = val; return 1; }
-static const char *g_layout = "auto";
-const char *nnpad_layout_setting(void) { return g_layout; }
-int nnpad_layout_set(const char *val) { g_layout = val; return 1; }
+static const char *g_menu_swap = "off";
+const char *nnpad_menu_swap_setting(void) { return g_menu_swap; }
+int nnpad_menu_swap_set(const char *val) { g_menu_swap = val; return 1; }
+int nnpad_menu_swapped(void) { return !strcmp(g_menu_swap, "on"); }
 int nnpad_button_prompts(void) { return 3; }
 int nnpad_prompts_by_letter(void) { return 1; }
 static unsigned char g_bind[16];
