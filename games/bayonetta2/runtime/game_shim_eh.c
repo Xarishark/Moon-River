@@ -654,11 +654,25 @@ void recomps_fps_reload(Ctx *c, int C, int X) {
     fps_rl[0]++;
 }
 
-/* Cinematic shot hold (Finding 129) */
+static int g_cutscene_want_30;
+static int recomps_cutscene_60_on(void);
+
+/* Clock lower clamp (issue #61): at frame_rate=60 with cutscene_fps=60, keeping bit 37 clear puts
+ * f_7100dd1d60 on the variable real-time clock; leaving the console 1.0f floor rectifies every
+ * frame-time jitter into positive drift (video ahead of audio). Lower it during 60 fps cutscenes
+ * just as uncapped mode does. */
+float recomps_clock_min(void) {
+    if (recomps_uncap_on() || (g_cutscene_want_30 && recomps_cutscene_60_on()))
+        return recomps_uncap_min();
+    return 1.0f;
+}
+
+/* Cinematic shot hold (Finding 129, issue #61): preserve fractional overshoot across shot cuts
+ * both above 60 fps and in cutscene_fps=60 at frame_rate=60 (where the clock step is fractional). */
 int recomps_cine_fix_on(void) {
-    static int v = -1;
-    if (v < 0) { const char *e = getenv("RECOMPS_CINE_FIX"); v = recomps_uncap_on() && (!e || atoi(e)); }
-    return v;
+    static int env = -1;
+    if (env < 0) { const char *e = getenv("RECOMPS_CINE_FIX"); env = !e || atoi(e); }
+    return env && (recomps_uncap_on() || (g_cutscene_want_30 && recomps_cutscene_60_on()));
 }
 static struct { uint64_t cur; int32_t shot; float excess, delta; } cine_st[8];
 static int cine_slot(uint64_t cur, int add) {
@@ -720,8 +734,6 @@ int recomps_slowmo_align(Ctx *c) {
  * movies (f_71008977bc) write bit 37 directly and keep their native 30 fps. With cutscene_fps=60
  * (MR_CUTSCENE_FPS=60) and !recomps_uncap_on(), keep bit 37 clear so cutscenes stay in Bayonetta 2's
  * own 60 fps mode (interval 1, real-time step 1.0, f_71007b47c0() == 1). */
-static int g_cutscene_want_30;
-
 static int recomps_cutscene_60_on(void) {
     if (recomps_uncap_on()) return 0;
     const char *e = getenv("MR_CUTSCENE_FPS");

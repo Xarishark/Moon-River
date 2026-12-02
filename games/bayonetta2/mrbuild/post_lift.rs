@@ -22,6 +22,7 @@ void recomps_evfix_test(Ctx *c);
 void recomps_prompt_ring(uint64_t at, uint32_t mask);
 int recomps_uncap_on(void);
 float recomps_uncap_min(void);
+float recomps_clock_min(void);
 float recomps_uncap_f(uint64_t a);
 void recomps_uncap_limit(void);
 void recomps_uncap_tick(Ctx *c, float step);
@@ -808,12 +809,12 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         replace_once(
             ls,
             "L_7100dd1e00: { float t = fnan32((float)1.0);",
-            "L_7100dd1e00: { float t = fnan32(recomps_uncap_on() ? recomps_uncap_min() : (float)1.0);",
+            "L_7100dd1e00: { float t = fnan32(recomps_clock_min());",
         )?;
         replace_once(
             ls,
             "L_7100dd1e14: c->x[8] = (uint32_t)(0U | 0x3f800000ULL);",
-            "L_7100dd1e14: if (recomps_uncap_on()) { float m = recomps_uncap_min(); uint32_t b; memcpy(&b, &m, 4); c->x[8] = b; } else c->x[8] = (uint32_t)(0U | 0x3f800000ULL);",
+            "L_7100dd1e14: { float m = recomps_clock_min(); uint32_t b; memcpy(&b, &m, 4); c->x[8] = b; }",
         )?;
         replace_once(
             ls,
@@ -1562,6 +1563,33 @@ mod tests {
         )
         .unwrap();
         assert!(lines[2].starts_with("recomps_cutscene_fps_set(c);\nL_71007b4788: ("));
+    }
+
+    #[test]
+    fn clock_min_hook_replaces_lower_clamp() {
+        let mut lines: Vec<String> = vec![
+            "void f_7100dd1d60(Ctx *c) {",
+            "L_7100dd1e00: { float t = fnan32((float)1.0); vzero(&c->v[1]); c->v[1].f[0] = t; }",
+            "L_7100dd1e14: c->x[8] = (uint32_t)(0U | 0x3f800000ULL);",
+            "}",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        replace_once(
+            &mut lines,
+            "L_7100dd1e00: { float t = fnan32((float)1.0);",
+            "L_7100dd1e00: { float t = fnan32(recomps_clock_min());",
+        )
+        .unwrap();
+        replace_once(
+            &mut lines,
+            "L_7100dd1e14: c->x[8] = (uint32_t)(0U | 0x3f800000ULL);",
+            "L_7100dd1e14: { float m = recomps_clock_min(); uint32_t b; memcpy(&b, &m, 4); c->x[8] = b; }",
+        )
+        .unwrap();
+        assert!(lines[1].contains("fnan32(recomps_clock_min())"));
+        assert!(lines[2].contains("float m = recomps_clock_min();"));
     }
 
     #[test]
