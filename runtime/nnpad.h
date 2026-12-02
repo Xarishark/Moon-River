@@ -31,6 +31,8 @@ int  nnpad_mouse_cfg(float *sens, int *invert);  /* [Recomps#1] mouse_camera on?
 int  nnpad_mouse_cam_set(const char *val);       /* [moonriver] [keyboard] mouse_camera: on / off */
 int  nnpad_mouse_sens_set(const char *val);      /* [moonriver] [keyboard] mouse_sensitivity: e.g. "1.0" */
 int  nnpad_mouse_inv_set(const char *val);       /* [moonriver] [keyboard] mouse_invert_y: on / off */
+int  nnpad_mouse_spin(void);                     /* [moonriver] [keyboard] mouse_spin on? (issue #58) */
+int  nnpad_mouse_spin_set(const char *val);      /* [moonriver] [keyboard] mouse_spin: on / off */
 int  nnpad_keyboard_player(void);                /* 0..7, -1 = nobody; fixed once resolved (see controllers.ini) */
 #define KB_N 25
 int  nnpad_kb_vk(int idx);                       /* configured virtual key: 0..15 = Pro buttons, 16..19 = left stick left/up/right/down, 20..23 = right stick, 24 = walk; 0 = unbound */

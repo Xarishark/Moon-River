@@ -7,7 +7,7 @@ name: mrbuild
 on:
   pull_request:
     paths: ['tools/mrbuild/**', 'lifter/**', 'games/**', 'runtime/gen_static/**', 'runtime/freestanding/**',
-            'runtime/*.h', 'runtime/mx_translate.c', 'runtime/tex_decode.c', 'runtime/tex_pack.c', 'runtime/achievements.c', 'runtime/nnaudio.c', 'runtime/third_party/rl_achievements/**', 'docs/achievements.json', 'tests/achievements_test.c', 'tests/language_pick_test.c', 'tests/nnaudio_test.c', 'tests/rebind_test.c', 'tests/bc7_encode_test.c', 'tests/tex_pack_test.c', 'tests/plat_hash_test.c', 'tests/mx_loop_guard_test.c', 'tests/mx_quad_test.c', 'tests/mx_prev_test.c', 'tests/mv_match_test.c', 'tools/lifter-check/**', '.gitattributes', '.github/workflows/mrbuild.yml']
+            'runtime/*.h', 'runtime/mx_translate.c', 'runtime/tex_decode.c', 'runtime/tex_pack.c', 'runtime/achievements.c', 'runtime/nnaudio.c', 'runtime/third_party/rl_achievements/**', 'docs/achievements.json', 'tests/achievements_test.c', 'tests/language_pick_test.c', 'tests/nnaudio_test.c', 'tests/rebind_test.c', 'tests/mouse_spin_test.c', 'tests/bc7_encode_test.c', 'tests/tex_pack_test.c', 'tests/plat_hash_test.c', 'tests/mx_loop_guard_test.c', 'tests/mx_quad_test.c', 'tests/mx_prev_test.c', 'tests/mv_match_test.c', 'tools/lifter-check/**', '.gitattributes', '.github/workflows/mrbuild.yml']
   workflow_dispatch:
 
 jobs:
@@ -99,6 +99,11 @@ jobs:
         run: |
           clang -O2 -Wall -Wextra -I runtime tests/rebind_test.c -o "$RUNNER_TEMP/rebind_test"
           "$RUNNER_TEMP/rebind_test"
+
+      - name: Mouse 360-degree spin detector (runtime/mouse_spin.h, issue #58)
+        run: |
+          clang -O2 -Wall -Wextra -Werror -I runtime tests/mouse_spin_test.c -lm -o "$RUNNER_TEMP/mouse_spin_test"
+          "$RUNNER_TEMP/mouse_spin_test"
 
       - name: Language selection (games/bayonetta2/runtime/language_pick.h)
         run: |

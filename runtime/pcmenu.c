@@ -65,6 +65,8 @@ int nnpad_mouse_cfg(float *sens, int *invert);             /* nnpad_sdl.c */
 int nnpad_mouse_cam_set(const char *val);
 int nnpad_mouse_sens_set(const char *val);
 int nnpad_mouse_inv_set(const char *val);
+int nnpad_mouse_spin(void);
+int nnpad_mouse_spin_set(const char *val);
 const char *nnpad_prompts_setting(void);
 int nnpad_prompts_set(const char *val);
 const char *nnpad_menu_swap_setting(void);
@@ -86,7 +88,7 @@ int prompts_control_type(void);
 enum {
     A_LIVE, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_PAGE, A_QUIT,
     A_PRESET, A_BIND,
-    A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_KB
+    A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_MOUSE_SPIN, A_KB
 };
 #define ROW_VALUES 16
 typedef struct {
@@ -187,6 +189,8 @@ static const Row k_rows[] = {
      {"0.25\xC3\x97", "0.5\xC3\x97", "0.75\xC3\x97", "1.0\xC3\x97", "1.25\xC3\x97", "1.5\xC3\x97", "2.0\xC3\x97", "2.5\xC3\x97", "3.0\xC3\x97"}, 0},
     {"mouse_invert_y", "Invert mouse Y", "Invert vertical mouse camera look (moving the mouse up tilts the camera down).", NULL, "off", A_MOUSE_INV, 0,
      {"off", "on"}, {"Off", "On"}, 0},
+    {"mouse_spin", "Mouse spin", "Circle the mouse to trigger 360-degree attacks and Bullet Climax (with Mouse camera on). WASD always works too.", NULL, "on", A_MOUSE_SPIN, 0,
+     {"off", "on"}, {"Off", "On"}, 0},
     KB("kb_punch",   "Punch",            RB_X),
     KB_M("kb_kick",  "Kick / Confirm",   RB_A, "Primary key shows in prompts; keep a secondary key like Enter for confirming in menus. Left / right switches slots; Del clears."),
     KB_M("kb_jump",  "Jump / Back",      RB_B, "Primary key shows in prompts; keep a secondary key like Backspace for going back in menus. Left / right switches slots; Del clears."),
@@ -271,6 +275,7 @@ static void binds_sync(void) {
 static void kb_sync(int snapshot) {
     float sens = 1.0f; int inv = 0;
     int cam = nnpad_mouse_cfg(&sens, &inv);
+    int spin = nnpad_mouse_spin();
     char sbuf[32];
     snprintf(sbuf, sizeof sbuf, "%.4g", sens);
     for (int k = 0; k < 25; k++) {
@@ -288,6 +293,9 @@ static void kb_sync(int snapshot) {
             if (snapshot) g_start[i] = g_cur[i];
         } else if (a == A_MOUSE_INV) {
             g_cur[i] = inv ? 1 : 0;
+            if (snapshot) g_start[i] = g_cur[i];
+        } else if (a == A_MOUSE_SPIN) {
+            g_cur[i] = spin ? 1 : 0;
             if (snapshot) g_start[i] = g_cur[i];
         } else if (a == A_MOUSE_SENS) {
             if ((g_cur[i] = find_val(i, sbuf)) < 0) snprintf(g_raw[i], sizeof g_raw[i], "%s\xC3\x97", sbuf);
@@ -335,7 +343,7 @@ static void menu_init(void) {                              /* the first opening:
     char v[64];
     for (int i = 0; i < NROW; i++) {
         const Row *r = &k_rows[i];
-        if (r->apply == A_BIND || r->apply == A_KB || r->apply == A_KB_RESET || r->apply == A_MOUSE_CAM || r->apply == A_MOUSE_SENS || r->apply == A_MOUSE_INV) {
+        if (r->apply == A_BIND || r->apply == A_KB || r->apply == A_KB_RESET || r->apply == A_MOUSE_CAM || r->apply == A_MOUSE_SENS || r->apply == A_MOUSE_INV || r->apply == A_MOUSE_SPIN) {
             g_shown[i] = 1; g_lock_why[i] = 0; continue;
         }
         int have = r->apply == A_SIZE || r->apply == A_PROMPTS || r->apply == A_MENU_SWAP || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || gfx_ini_get(r->key, v, sizeof v);
@@ -1802,6 +1810,7 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     else if (r->apply == A_MOUSE_CAM) { ok = nnpad_mouse_cam_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
     else if (r->apply == A_MOUSE_SENS) { ok = nnpad_mouse_sens_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
     else if (r->apply == A_MOUSE_INV) { ok = nnpad_mouse_inv_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
+    else if (r->apply == A_MOUSE_SPIN) { ok = nnpad_mouse_spin_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
     else ok = gfx_option_set(r->key, r->val[k]);
     if (!ok) return;
     g_cur[i] = k;

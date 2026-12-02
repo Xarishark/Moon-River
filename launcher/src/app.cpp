@@ -144,6 +144,8 @@ const std::vector<SettingDef>& setting_defs()
 		{"button_prompts", "Button prompts", "Auto follows the controller or keyboard you use.",
 			{{"auto", "Auto"}, {"playstation", "PlayStation"}, {"xbox", "Xbox"}, {"switch", "Switch"}, {"keyboard", "Keyboard"}}, 3, nullptr, "/controllers.ini", "general"},
 		{"swap_confirm", "Swap confirm", "Menus only: the bottom button confirms, the right one goes back.", {{"off", "Off"}, {"on", "On"}}, 3, nullptr, "/controllers.ini", "general"},
+		{"mouse_spin", "Mouse spin", "Circle the mouse to trigger 360-degree attacks and Bullet Climax.",
+			{{"on", "On"}, {"off", "Off"}}, 3, nullptr, "/controllers.ini", "keyboard"},
 	};
 	return d;
 }

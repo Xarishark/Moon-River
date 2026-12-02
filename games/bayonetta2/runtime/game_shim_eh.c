@@ -867,11 +867,31 @@ static int rebind_gameplay_focus(void) {
     return 1;
 }
 
+/* [moonriver] Mouse 360-degree spin activation (issue #58, after Witch Time #194). nnhid.c sets game_mouse_spin while
+ * a circular mouse sweep is active; here, before the player update (f_7100026048 -> f_71000579d0) runs for the frame,
+ * we keep player 1's eight octant timers (player + 0x4e40..0x4e5c) at >= 5 so f_71000579d0 sets player + 0x4e60
+ * (Bullet Climax and weapon 360+P/K spin moves) without touching the left stick or WASD movement, and without
+ * requiring a re-lift of main. Clamping to 5 survives even 15 fps (recomps_fps_ci max step 4) and leaves any longer
+ * WASD timer (22 frames) untouched. */
+__declspec(dllexport) volatile int game_mouse_spin;
+static void mouse_spin_tick(void) {
+    if (!game_mouse_spin || !rebind_gameplay_focus()) return;
+    uint64_t pm = rd64(0x71018668f8ULL);
+    uint64_t pl = pm ? rd64(pm + 48ULL) : 0;
+    if (!pl) return;
+    for (uint64_t i = 0; i < 8; i++) {
+        uint64_t a = pl + 0x4e40ULL + i * 4ULL;
+        if ((int32_t)rd32(a) < 5) wr32(a, 5u);
+    }
+}
+
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
     (void)c;
     static int s_was_active;
     static uint32_t s_prev_out;
+
+    mouse_spin_tick();
 
     uint64_t save = rd64(0x71018668d0ULL);
     if (save) {

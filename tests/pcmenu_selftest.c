@@ -19,12 +19,14 @@ int display_window_apply(void) { g_win_applied++; return 1; }
 void display_quit(void) {}
 void display_mouse_want(int on) { (void)on; }
 int display_mouse_wheel_take(void) { return 0; }
-static int g_mcam = 1, g_minv = 0;
+static int g_mcam = 1, g_minv = 0, g_mspin = 1;
 static float g_msens = 1.0f;
 int nnpad_mouse_cfg(float *s, int *i) { if (s) *s = g_msens; if (i) *i = g_minv; return g_mcam; }
 int nnpad_mouse_cam_set(const char *val) { g_mcam = !strcmp(val, "on"); return 1; }
 int nnpad_mouse_sens_set(const char *val) { g_msens = (float)atof(val); return 1; }
 int nnpad_mouse_inv_set(const char *val) { g_minv = !strcmp(val, "on"); return 1; }
+int nnpad_mouse_spin(void) { return g_mspin; }
+int nnpad_mouse_spin_set(const char *val) { g_mspin = !strcmp(val, "on"); return 1; }
 static const char *g_prompts = "playstation";
 const char *nnpad_prompts_setting(void) { return g_prompts; }
 int nnpad_prompts_set(const char *val) { g_prompts = val; return 1; }
@@ -66,13 +68,13 @@ int nnpad_kb_set(int idx, int vk) {
     return 1;
 }
 int nnpad_kb_is_default(void) {
-    if (!g_mcam || g_minv || fabsf(g_msens - 1.0f) >= 0.01f) return 0;
+    if (!g_mcam || g_minv || !g_mspin || fabsf(g_msens - 1.0f) >= 0.01f) return 0;
     for (int i = 0; i < 25; i++) if (g_tkb[i] != g_tkb_def[i]) return 0;
     return 1;
 }
 int nnpad_kb_reset(void) {
     memcpy(g_tkb, g_tkb_def, sizeof g_tkb);
-    g_mcam = 1; g_msens = 1.0f; g_minv = 0;
+    g_mcam = 1; g_msens = 1.0f; g_minv = 0; g_mspin = 1;
     return 1;
 }
 int prompts_control_type(void) { return g_ctrl_type; }
@@ -244,13 +246,14 @@ int main(int argc, char **argv) {
     /* Keyboard & Mouse secondary page: open, mouse settings, primary/secondary capture with menu-key preservation, scroll, reset */
     {
         int kbr = row_of("kb_controls"), rsr = row_of("kb_reset");
-        int mcam = row_of("mouse_camera"), msens = row_of("mouse_sensitivity"), minv = row_of("mouse_invert_y");
+        int mcam = row_of("mouse_camera"), msens = row_of("mouse_sensitivity"), minv = row_of("mouse_invert_y"), mspin = row_of("mouse_spin");
         int kick = row_of("kb_kick"), dodge = row_of("kb_dodge"), jump = row_of("kb_jump"), move_u = row_of("kb_move_u");
-        assert(kbr >= 0 && rsr >= 0 && mcam >= 0 && msens >= 0 && minv >= 0 && kick >= 0 && dodge >= 0 && jump >= 0 && move_u >= 0);
+        assert(kbr >= 0 && rsr >= 0 && mcam >= 0 && msens >= 0 && minv >= 0 && mspin >= 0 && kick >= 0 && dodge >= 0 && jump >= 0 && move_u >= 0);
         assert(activate(kbr, 1) == 1 && g_page == 2 && g_sel == rsr);
         /* Mouse camera settings */
         change(msens, 1, 0); assert(fabsf(g_msens - 1.25f) < 0.01f && !nnpad_kb_is_default());
         change(minv, 1, 0); assert(g_minv == 1);
+        change(mspin, -1, 0); assert(g_mspin == 0);
         change(mcam, -1, 0); assert(g_mcam == 0);
         /* Capture Mouse 2 on Dodge Primary -> swaps with Kick/Confirm Primary (Mouse 2 <-> LShift) while preserving Kick/Confirm Secondary (Enter)! */
         AcquireSRWLockExclusive(&g_lock);
@@ -282,7 +285,7 @@ int main(int argc, char **argv) {
         /* Reset to defaults requires two activations (confirm) */
         assert(activate(rsr, 1) == 1 && g_kb_reset_ask == 1 && !nnpad_kb_is_default());
         assert(activate(rsr, 1) == 1 && g_kb_reset_ask == 0 && nnpad_kb_is_default());
-        assert(g_tkb[RB_A] == TKB2(VK_RBUTTON, VK_RETURN) && g_tkb[RB_ZR] == VK_LSHIFT && g_mcam == 1 && g_minv == 0 && fabsf(g_msens - 1.0f) < 0.01f);
+        assert(g_tkb[RB_A] == TKB2(VK_RBUTTON, VK_RETURN) && g_tkb[RB_ZR] == VK_LSHIFT && g_mcam == 1 && g_minv == 0 && g_mspin == 1 && fabsf(g_msens - 1.0f) < 0.01f);
         /* Return to Page 0 focuses Keyboard & mouse row */
         page_go(0, 2); assert(g_page == 0 && g_sel == kbr);
     }
