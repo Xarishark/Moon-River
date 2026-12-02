@@ -1334,8 +1334,8 @@ static VTex *rs_temp(VTex *like, int w, int h) {
  * exactly 2:1 (the mean of 2x2 texels), until it is at most twice the window; then the usual blit. The images stay from frame
  * to frame; one of another size goes to the garbage list (the frames in flight may still read it). */
 static VTex *g_rs_chain[6];
-static VTex *rs_chain_image(int i, VTex *like, int w, int h) {
-    VTex *vt = g_rs_chain[i];
+static VTex *rs_chain_image(VTex **slot, VTex *like, int w, int h) {
+    VTex *vt = *slot;
     if (vt && vt->w == w && vt->h == h && vt->fmt == like->fmt) return vt;
     if (vt) vt_garbage(vt);
     vt = calloc(1, sizeof *vt);
@@ -1344,7 +1344,7 @@ static VTex *rs_chain_image(int i, VTex *like, int w, int h) {
     vt->magic = 0x56544558; vt->fmt = like->fmt; vt->aspect = VK_IMAGE_ASPECT_COLOR_BIT; vt->w = w; vt->h = h; vt->d = 1; vt->levels = 1; vt->layers = 1; vt->samples = 1;
     vt->bpb = like->bpb; vt->bw = like->bw; vt->bh = like->bh;
     ci.imageType = VK_IMAGE_TYPE_2D; ci.format = vt->fmt; ci.extent.width = (uint32_t)w; ci.extent.height = (uint32_t)h; ci.extent.depth = 1; ci.mipLevels = 1; ci.arrayLayers = 1;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;      /* sampled: rs_small_view */
     ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VKC(vkCreateImage(V.device, &ci, NULL, &vt->img));
     vkGetImageMemoryRequirements(V.device, vt->img, &rq);
@@ -1353,19 +1353,19 @@ static VTex *rs_chain_image(int i, VTex *like, int w, int h) {
     vt->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     vt->next = g_vtex_all; if (g_vtex_all) g_vtex_all->prev = vt; g_vtex_all = vt;
     R.images_live++;
-    return g_rs_chain[i] = vt;
+    return *slot = vt;
 }
 /* PR #8 (stephenjayakar): halves the rectangle s4 (x, y, w, h) of *src while it is more than twice dw x dh; *src and s4 then
  * name the last step. The command buffer is being recorded, no pass is open, *src is in TRANSFER_SRC_OPTIMAL. */
 static LONG64 g_rs_reduce_steps, g_rs_reduce_skipped;
-static void rs_reduce(VTex **src, int s4[4], int dw, int dh) {
+static void rs_reduce(VTex **chain, VTex **src, int s4[4], int dw, int dh) {
     if (s4[2] <= 2 * dw && s4[3] <= 2 * dh) return;
     /* PR #8 review: the steps are linear blits between images of the window texture's format: without blit and linear-filter
      * support for that format the picture goes to the window with the single present blit, as before (counted at exit) */
     if (!fmt_supported((*src)->fmt, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) { g_rs_reduce_skipped++; return; }
     for (int i = 0; i < 6 && (s4[2] > 2 * dw || s4[3] > 2 * dh); i++) {
         int nw = s4[2] > 2 * dw ? (s4[2] + 1) / 2 : s4[2], nh = s4[3] > 2 * dh ? (s4[3] + 1) / 2 : s4[3];
-        VTex *d = rs_chain_image(i, *src, nw, nh);
+        VTex *d = rs_chain_image(&chain[i], *src, nw, nh);
         VkImageBlit b;
         image_barrier(d->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         memset(&b, 0, sizeof b);
@@ -1376,7 +1376,7 @@ static void rs_reduce(VTex **src, int s4[4], int dw, int dh) {
         image_barrier(d->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         d->layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         *src = d; s4[0] = s4[1] = 0; s4[2] = nw; s4[3] = nh;
-        g_rs_reduce_steps++;
+        if (chain == g_rs_chain) g_rs_reduce_steps++;
     }
 }
 static VkFilter rs_filter(VTex *vt) { return vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && fmt_supported(vt->fmt, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST; }
@@ -2553,6 +2553,52 @@ static int tex_lookup_h(uint64_t nh, Tex **t, View *view, SamplerParams *sp, Tex
     return r;
 }
 static int tex_lookup(int s, unsigned u, Tex **t, View *view, SamplerParams *sp) { return tex_lookup_h(R.nvn_tex[s][u], t, view, sp, NULL); }
+/* issue #56: a draw that shrinks a scaled colour image into a target of the game's size, at most half the image's game size
+ * (Bayonetta 2's bloom: the 1280x720 scene into 320x176 with 2 linear taps per texel) reads only a few of the image's texels
+ * above 1.0: 8 of every 12 x 12 at 3.0, so a small light comes and goes as the camera moves and its glow shimmers. Such a draw
+ * gets a copy of the image reduced to the game's size instead (2:1 steps as the present's, then one linear blit), which is
+ * what the game's shader was written for. Made once per image and target set; may end the pass.
+ * TEST ONLY: MR_VK_SMALLSRC=0 the image itself, as before; =alt: the copy in every other 30 frames (an A/B in one run). */
+static VTex *g_rs_small[7];                        /* [0..5] the halvings, [6] the copy of the game's size */
+static struct { VkImage img; uint32_t attach; LONG64 frame; } g_rs_small_of;
+static LONG64 g_rs_small_copies;
+static int rs_small_want(const Tex *t, const VTex *vt) {
+    static int mode = -1;
+    const Tex *c = R.ncol == 1 ? R.col[0].tex : NULL;
+    if (!vt->rs || vt->sx <= 1.0f || vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT || !c || c == t || c->b.width * 2 > t->b.width || c->b.height * 2 > t->b.height) return 0;
+    if (c->vk ? ((VTex *)c->vk)->rs : rs_screen_class(c->b.width, c->b.height)) return 0;      /* a scaled target reads the scaled image */
+    if (mode < 0) { const char *e = getenv("MR_VK_SMALLSRC"); mode = !e ? 1 : !strcmp(e, "alt") ? 2 : atoi(e) != 0; }
+    return mode == 2 ? (nvn_front_frame_next() / 30) % 2 == 0 : mode;
+}
+/* resolve_sampler, a texture of the fragment stage read through a linear sampler: the view of its copy, NULL for the image itself */
+static VkImageView rs_small_view(int s, Tex *t, VTex *vt, const View *view, int linear, int dim) {
+    if (s != 1 || !linear || dim != DIM_2D || vt->samples != 1 || vt->levels != 1 || vt->layers != 1 || !rs_small_want(t, vt)) return NULL;
+    EView e;
+    eview_of(t, vt, view, &e);
+    if (e.format != t->b.format || !fmt_supported(vt->fmt, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) return NULL;
+    int gw = t->b.width, gh = t->b.height;
+    VTex *sm = g_rs_small[6];
+    if (!sm || sm->w != gw || sm->h != gh || sm->fmt != vt->fmt || g_rs_small_of.img != vt->img || g_rs_small_of.attach != g_attach_gen || g_rs_small_of.frame != nvn_front_frame_next()) {
+        VTex *src = vt;
+        int s4[4] = {0, 0, vt->w, vt->h};
+        VkImageBlit b;
+        pass_end(); cmd_begin();
+        vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        rs_reduce(g_rs_small, &src, s4, gw, gh);
+        sm = rs_chain_image(&g_rs_small[6], vt, gw, gh);
+        image_barrier(sm->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        memset(&b, 0, sizeof b);
+        b.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; b.srcSubresource.layerCount = 1; b.dstSubresource = b.srcSubresource;
+        b.srcOffsets[1].x = s4[2]; b.srcOffsets[1].y = s4[3]; b.srcOffsets[1].z = 1; b.dstOffsets[1].x = gw; b.dstOffsets[1].y = gh; b.dstOffsets[1].z = 1;
+        vkCmdBlitImage(R.cmd, src->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sm->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+        image_barrier(sm->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        sm->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        g_rs_small_of.img = vt->img; g_rs_small_of.attach = g_attach_gen; g_rs_small_of.frame = nvn_front_frame_next();
+        if (!g_rs_small_copies++) printf("nvn_vk_scale: a draw into a %dx%d target reads the %dx%d image of a %dx%d texture: it gets a copy reduced to %dx%d (issue #56; MR_VK_SMALLSRC=0: the image itself)\n", R.col[0].tex->b.width, R.col[0].tex->b.height, vt->w, vt->h, gw, gh, gw, gh);
+    }
+    sm->t = t;                                     /* vt_view reads the texture's format */
+    return vt_view(sm, &e, DIM_2D, 0);
+}
 static void resolve_sampler(int s, VStage *v, int i) {
     unsigned u = v->smp[i].unit;
     int dim = v->smp[i].dim;
@@ -2568,7 +2614,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
         !m->t->dead && m->t->vk == m->res_vt &&
         m->res_vt->attach_gen != g_attach_gen &&
         m->res_vt->touch_gen == m->res_vt_touch && m->res_vt->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
-        !(s == 5 && m->res_vt->rs) &&
+        !(s == 5 && m->res_vt->rs) && !(s == 1 && rs_small_want(m->t, m->res_vt)) &&
         !drawlog_on() && !shlog_on()) {
         g_dtex[g_ndtex].view = m->res_view; g_dtex[g_ndtex].smp = m->vk_smp; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         if (s == 1) { g_fs_screen |= m->res_fs_screen; g_fs_small |= m->res_fs_small; }
@@ -2599,6 +2645,8 @@ static void resolve_sampler(int s, VStage *v, int i) {
         }
         VkImageView dither = fsr_dither_view(s, u, t, vt, &view);      /* [moonriver] issue 118: this frame's phase of the dither while FSR runs (may end the pass) */
         if (!dither) dither = fsr_up_view(s, t, vt, &view);           /* [moonriver] issue 118: FSR's output for a tonemap at the picture's scale (may end the pass) */
+        VkImageView small = dither ? NULL : rs_small_view(s, t, vt, &view, (r & 2) && sp.mag == 1, dim);      /* issue #56: a reduced copy for a draw that shrinks a scaled image (may end the pass) */
+        if (small) rs_special = 1;
         if (g_ptm_on > 0) { LONG64 x = tk(); g_ptr[1] += x - rt0; rt0 = x; }
         int fs_scr = ((vt->rs && !vt->shadow) || rs_keep_has(t)) ? 1 : 0;
         int fs_sml = (!fs_scr && t->b.width <= 64 && t->b.height <= 64) ? 1 : 0;
@@ -2616,6 +2664,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
             else vt_layout(vt, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             g_dtex[g_ndtex].view = vt_view(vt, &e, dim, 0); g_dtex[g_ndtex].layout = vt->layout;
             if (dither && dim == DIM_2D) { g_dtex[g_ndtex].view = dither; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_GENERAL; }
+            if (small) { g_dtex[g_ndtex].view = small; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
         } else { static int n; R.dummy_kind++;
             if (n < 3) printf("nvn_vk: (detail of the next line) frame %lld, program #%d, texture format 0x%x, %d x %d x %d, %d levels, draws so far with a dummy for a view-kind mismatch: %lld\n", (long long)nvn_front_frame_next(), R.prog[s] ? R.prog[s]->serial : -1, t->b.format, t->b.width, t->b.height, t->b.depth, nvn_front_tex_levels(t), (long long)R.dummy_kind);
             if (n++ < 20) printf("nvn_vk: texture unit %u of the %s stage: the shader declares view kind %d, the texture is kind %d (target %d, %d samples): a dummy is bound\n", u, s ? "fragment" : "vertex", dim, have, e.target, vt->samples); }
@@ -7525,7 +7574,7 @@ swap: ;
             }
             memcpy(fl_s4, s4, sizeof fl_s4);           /* PR #8: taken BEFORE rs_reduce: fl_capture reads this rectangle of vt itself, not of a reduction step */
             VTex *src = vt;
-            if (vt->rs && vt->sx > 1.0f) rs_reduce(&src, s4, (int)V.extent.width, (int)V.extent.height);      /* PR #8 (stephenjayakar): track O, supersampling: halved in 2:1 steps to at most twice the window */
+            if (vt->rs && vt->sx > 1.0f) rs_reduce(g_rs_chain, &src, s4, (int)V.extent.width, (int)V.extent.height);      /* PR #8 (stephenjayakar): track O, supersampling: halved in 2:1 steps to at most twice the window */
             memset(&b, 0, sizeof b);
             b.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; b.srcSubresource.layerCount = 1; b.dstSubresource = b.srcSubresource;
             b.srcOffsets[0].x = s4[0]; b.srcOffsets[0].y = s4[1]; b.srcOffsets[1].x = s4[0] + s4[2]; b.srcOffsets[1].y = s4[1] + s4[3]; b.srcOffsets[1].z = 1;
@@ -8033,6 +8082,7 @@ static void vkd_shutdown(void) {
     if (g_rs_pre_queued) printf("nvn_vk_scale: scaled translations made ahead (for another scale or aspect ratio; MR_VK_RS_PREP=0 off): %lld made, %lld in the cache already, %lld not reached (of %lld fragment stages)\n",
                                 (long long)g_rs_pre_made, (long long)g_rs_pre_had, (long long)(g_rs_pre_queued - g_rs_pre_made - g_rs_pre_had), (long long)g_rs_pre_queued);      /* [moonriver] */
     if (RS_ON && rs_scale() > 1.0f) printf("nvn_vk_scale: supersampling: %lld 2:1 reduction steps at the present (rs_reduce, PR #8), %lld presents without them (format cannot be blitted linearly)\n", (long long)g_rs_reduce_steps, (long long)g_rs_reduce_skipped);
+    if (g_rs_small_copies) printf("nvn_vk_scale: %lld reduced copies made for draws that shrink a scaled image into a target of the game's size (issue #56)\n", (long long)g_rs_small_copies);
     m4_stop();
     pcache_save();
     if (g_pcache) { vkDestroyPipelineCache(V.device, g_pcache, NULL); g_pcache = NULL; }
