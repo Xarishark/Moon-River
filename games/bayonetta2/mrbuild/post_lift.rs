@@ -44,6 +44,7 @@ int recomps_movie_fix_on(void);
 void recomps_movie_timeout_step(Ctx *c);
 void recomps_cutscene_fps_set(Ctx *c);
 void recomps_cutscene_fps_sync(void);
+uint32_t recomps_cutscene_30_bit(void);
 unsigned recomps_uw_width(void);
 unsigned recomps_uw_height(void);
 void recomps_vert_plus_fov(Ctx *c, int frustum);
@@ -838,6 +839,16 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         load_file(&fname, &mut modified)?;
         let ls = modified.get_mut(&fname).unwrap();
         replace_once(ls, "L_71007b4788: (", "recomps_cutscene_fps_set(c);\nL_71007b4788: (")?;
+    }
+    // 3b'. Readers of the 30 fps flag that mean "a cutscene runs" (issue #52): a boss in room 0x280 keeps its parts
+    // drawn only while the flag is set, so with cutscene_fps = 60 the model was gone from the cutscene.
+    {
+        let fname = file_of("7100664bdc")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        for lab in ["L_7100664c20: if", "L_7100664d18: if", "L_71006661fc: if"] {
+            replace_once(ls, lab, &format!("c->x[8] |= recomps_cutscene_30_bit();\n{}", lab))?;
+        }
     }
     // 3c. Cinematic shot hold (Finding 129)
     {
