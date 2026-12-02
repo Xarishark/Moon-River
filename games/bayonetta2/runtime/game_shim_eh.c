@@ -323,8 +323,17 @@ void recomps_prompt_ring(uint64_t at, uint32_t mask) {
     uint32_t t[4];
     int p[4], n = 0, a;
     for (int i = 0; i < 4; i++) t[i] = rd32(0x7101464340ULL + 4 * (uint64_t)i);
-    if (!on || (t[0] == 0x40 && t[1] == 0x80 && t[2] == 0x10 && t[3] == 0x20)) return;
-    if (mask != 0x10 && mask != 0x20 && mask != 0x40 && mask != 0x80 && mask != 0x50) return;
+    if (!on || (mask != 0x10 && mask != 0x20 && mask != 0x40 && mask != 0x80 && mask != 0x50)) return;
+    /* issue #48: the game asks for its own (Type A) button; with gameplay rebinding the ring shows the one really bound */
+    uint32_t phys = mask;
+    if (game_rebind_on) {
+        uint8_t r[16];
+        for (int i = 0; i < 16; i++) r[i] = game_rebind[i];
+        if (rb_valid(r)) phys = rb_to_pad(r, mask);
+    }
+    if (phys == mask && t[0] == 0x40 && t[1] == 0x80 && t[2] == 0x10 && t[3] == 0x20) return;
+    if (!phys || (phys & ~0xf0u)) return;                  /* bound to a shoulder, stick or D-pad: no place on the ring */
+    mask = phys;
     for (int i = 0; i < 4; i++) if (t[i] & mask) p[n++] = i;
     if (n == 1) a = deg[p[0]];
     else if (n == 2 && (deg[p[0]] - deg[p[1]]) % 180) {

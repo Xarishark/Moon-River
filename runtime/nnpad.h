@@ -17,6 +17,7 @@ typedef struct {
 int  nnpad_button_prompts(void);                /* [Recomps#1] [general] button_prompts: 1 switch, 2 playstation, 3 xbox, 4 keyboard (auto resolved) */
 void nnpad_prompts_used(int keyboard);          /* player 1 used a pad (0) or the keyboard / mouse (1): button_prompts = auto follows */
 int  nnpad_prompts_by_letter(void);             /* [Recomps#1] finding 148: player 1's face buttons by printed letter (A = the bottom button) */
+int  nnpad_menu_swapped(void);                  /* [moonriver] [general] swap_confirm, for the device in use: menus confirm with the bottom button, back with the right one */
 int  nnpad_bind_get(unsigned char *out);        /* [moonriver] [general] bind_controls: 1 = custom (out[0..15] filled), 0 = game's Control Type */
 int  nnpad_bind_set(const unsigned char *b);    /* NULL = back to game's Control Type; else writes a 16-button permutation to controllers.ini */
 int  nnpad_bind_live(void);                     /* 1 when custom gameplay rebinding is active for the controller in use (0 on keyboard) */

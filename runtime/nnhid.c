@@ -653,7 +653,7 @@ static void fill_pad(uint64_t out, uint32_t id, int style_is_fullkey) {
     }
     if (id == 0) {                                            /* which device player 1 uses now: button prompts follow it (nnpad_button_prompts) */
         if (prompts_used >= 0 && prompts_used != g_used) { g_used = prompts_used; nnpad_prompts_used(g_used); }
-        if (!g_pad_test) prompts_rebind_tick();               /* [moonriver] push the gameplay rebinding to the game library */
+        if (!g_pad_test) prompts_menu_swap_tick();            /* [moonriver] keep in-game menu confirm/cancel masks & guide icons in sync with swap_confirm */
     }
     if (id == 0) record_or_replay(&buttons, &lx, &ly);
     if (lx < -STICK_MAX / 2) buttons |= 1ull << BTN_SL_LEFT;
@@ -709,14 +709,14 @@ uint32_t nnhid_menu_pad(void) {                                /* the pad's butt
     NnPadState ps;
     return sdl_on() && devices_live() && nnpad_get(0, &ps) ? (uint32_t)ps.buttons & 0xffff : 0;
 }
-void nnhid_menu_read(uint64_t *buttons, int *lx, int *ly) {
+void nnhid_menu_read(uint64_t *buttons, int *lx, int *ly, int swap_ab) {      /* swap_ab: the pad's A and B, not the keys' */
     static const struct { int vk, bit; } map[] = {{'Z', BTN_A}, {'X', BTN_B}, {'J', BTN_LEFT}, {'I', BTN_UP}, {'L', BTN_RIGHT}, {'K', BTN_DOWN},
                                                   {0, BTN_PLUS}, {0, BTN_MINUS}};      /* (Start + Select close it: the keyboard's bindings for them) */
     uint64_t b = 0;
     int x = (key_for(0, VK_RIGHT, 18) - key_for(0, VK_LEFT, 16)) * STICK_MAX, y = (key_for(0, VK_UP, 17) - key_for(0, VK_DOWN, 19)) * STICK_MAX;
     NnPadState ps;
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) if (key_for(0, map[i].vk, map[i].bit)) b |= 1ull << map[i].bit;
-    if (sdl_on() && devices_live() && nnpad_get(0, &ps)) { b |= ps.buttons; if (ps.lx || ps.ly) { x = ps.lx; y = ps.ly; } }
+    if (sdl_on() && devices_live() && nnpad_get(0, &ps)) { b |= swap_ab ? (ps.buttons & ~3ull) | (ps.buttons & 1) << 1 | (ps.buttons >> 1 & 1) : ps.buttons; if (ps.lx || ps.ly) { x = ps.lx; y = ps.ly; } }
     *buttons = b; *lx = x; *ly = y;
 }
 int nnhid_menu_key(int vk) { return key(vk); }
