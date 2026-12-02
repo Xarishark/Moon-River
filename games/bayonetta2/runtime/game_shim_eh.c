@@ -729,6 +729,10 @@ void recomps_cutscene_fps_set(Ctx *c) {
     }
 }
 
+/* The flag's bit as the game would have it without cutscene_fps = 60, for code that reads it as "a cutscene runs"
+ * and not as a frame rate (issue #52: the three part show / hide functions at 0x7100664bdc..0x71006661ac). */
+uint32_t recomps_cutscene_30_bit(void) { return g_cutscene_want_30 ? 0x20u : 0u; }
+
 void recomps_cutscene_fps_sync(void) {
     if (!g_cutscene_want_30 || recomps_uncap_on()) return;
     uint64_t p_flag = rd64(0x71018668e0ULL);
