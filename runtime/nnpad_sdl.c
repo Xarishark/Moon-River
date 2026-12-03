@@ -60,15 +60,15 @@ static const char *const g_gpax[6] = {"leftx", "lefty", "rightx", "righty", "lef
 static const char *const g_stk[4] = {"LX", "LY", "RX", "RY"};
 static const char *const g_kbn[KB_N] = {"A", "B", "X", "Y", "STICK_L", "STICK_R", "L", "R", "ZL", "ZR", "PLUS", "MINUS", "LEFT", "UP", "RIGHT", "DOWN",
     "LSTICK_LEFT", "LSTICK_UP", "LSTICK_RIGHT", "LSTICK_DOWN", "RSTICK_LEFT", "RSTICK_UP", "RSTICK_RIGHT", "RSTICK_DOWN", "WALK"};
-/* the default layout, made for an action game (Bayonetta 3's Type A): X punch,
- * A kick / confirm, B jump / back, Y shoot, ZL Demon Slave, L weapon switch, ZR dodge, R stance change, right stick press
- * camera / lock-on, left stick press waypoint, D-pad left / up / right Demon Select, down taunt, Minus subscreen, Plus pause.
- * X = left mouse, A = right mouse or Enter, B = Space or Backspace, Y = E, ZL = Q or mouse 4, L = R, ZR = left Shift, R = F,
- * STICK_R = middle mouse or V, STICK_L = C, D-pad = the arrows or 1 2 3 (demons) and T (taunt), Minus = Tab, Plus = Esc,
- * left stick = W A S D (walk: left Ctrl), right stick = I J K L and the mouse */
+/* the default layout, made for Bayonetta 2's Type A: X punch, A kick / confirm, B jump / back, Y shoot,
+ * ZL lock-on, L Umbran Climax, ZR dodge, R weapon set, right stick press reset camera, left stick press L3,
+ * D-pad items / taunt, Minus subscreen, Plus pause.
+ * X = left mouse, A = right mouse or Enter, B = Space or Backspace, Y = E, ZL = F, L = R, ZR = left Shift,
+ * R = Q or mouse 4, STICK_R = middle mouse or V, STICK_L = C, D-pad = the arrows or 1 2 3 and T (taunt),
+ * Minus = Tab, Plus = Esc, left stick = W A S D (walk: left Ctrl), right stick = I J K L and the mouse */
 #define KB2(a, b) ((a) | (b) << 8)
 static const int g_kb_default[KB_N] = {KB2(VK_RBUTTON, VK_RETURN), KB2(VK_SPACE, VK_BACK), VK_LBUTTON, 'E', 'C', KB2(VK_MBUTTON, 'V'),
-    'R', 'F', KB2('Q', VK_XBUTTON1), VK_LSHIFT, VK_ESCAPE, VK_TAB, KB2(VK_LEFT, '1'), KB2(VK_UP, '2'), KB2(VK_RIGHT, '3'), KB2(VK_DOWN, 'T'),
+    'R', KB2('Q', VK_XBUTTON1), 'F', VK_LSHIFT, VK_ESCAPE, VK_TAB, KB2(VK_LEFT, '1'), KB2(VK_UP, '2'), KB2(VK_RIGHT, '3'), KB2(VK_DOWN, 'T'),
     'A', 'W', 'D', 'S', 'J', 'I', 'L', 'K', VK_LCONTROL};
 
 static CRITICAL_SECTION g_cs;
@@ -201,12 +201,12 @@ static const char *const g_default_ini =
 "; shoot (hold)\r\n"
 "ZR = LSHIFT\r\n"
 "; dodge\r\n"
-"ZL = Q, MOUSE4\r\n"
-"; weapon set\r\n"
+"ZL = F\r\n"
+"; lock-on\r\n"
 "L = R\r\n"
 "; Umbran Climax\r\n"
-"R = F\r\n"
-"; lock-on\r\n"
+"R = Q, MOUSE4\r\n"
+"; weapon set\r\n"
 "STICK_R = MOUSE3, V\r\n"
 "; reset camera\r\n"
 "STICK_L = C\r\n"

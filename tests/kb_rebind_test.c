@@ -39,11 +39,15 @@ int main(void) {
     remove(ini);
     setenv("MR_CONFIG", ini, 1);
 
-    /* 1. Default file created automatically; nnpad_kb_is_default() is true */
+    /* 1. Default file created automatically; nnpad_kb_is_default() is true.
+     *    Bayonetta 2 Type A: ZL (8) = Lock-On (F), R (7) = Weapon Set (Q / Mouse 4), L (6) = Umbran Climax (R). */
     assert(nnpad_kb_is_default() == 1);
     assert(nnpad_kb_vk(0) == (VK_RBUTTON | (VK_RETURN << 8)));
     assert(nnpad_kb_vk(1) == (VK_SPACE | (VK_BACK << 8)));
     assert(nnpad_kb_vk(2) == VK_LBUTTON);
+    assert(nnpad_kb_vk(6) == 'R');
+    assert(nnpad_kb_vk(7) == ('Q' | (VK_XBUTTON1 << 8)));
+    assert(nnpad_kb_vk(8) == 'F');
     assert(nnpad_kb_vk(9) == VK_LSHIFT);
 
     /* 2. Edit primary on A (Kick/Confirm) while keeping secondary Enter, and put Mouse 2 on ZR (Dodge) */
@@ -59,6 +63,8 @@ int main(void) {
     assert(strstr(txt, "ZR = MOUSE2\r\n") != NULL);
     assert(strstr(txt, "[general]\r\n") != NULL);
     assert(strstr(txt, "[players]\r\n") != NULL);
+    assert(strstr(txt, "ZL = F\r\n; lock-on\r\n") != NULL);
+    assert(strstr(txt, "R = Q, MOUSE4\r\n; weapon set\r\n") != NULL);
     assert(strstr(txt, "; kick; confirm in menus\r\n") != NULL);
     free(txt);
 

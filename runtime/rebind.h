@@ -67,10 +67,10 @@ static inline int rb_valid(const uint8_t r[16]) {
 
 /* Fill out[0..15] with Bayonetta 2's built-in Control Type (0=A, 1=B, 2=C, 3=D).
  * Verified against save_obj+36 action table (c_0121.c) and f_7100bee668:
- *   Type A: L=Umbran Climax, ZL=Weapon Set, R=Lock-On,      ZR=Dodge
- *   Type B: L=Umbran Climax, R=Weapon Set,  ZL=Lock-On,     ZR=Dodge
- *   Type C: ZL=Umbran Climax, L=Weapon Set, ZR=Lock-On,     R=Dodge
- *   Type D: R=Umbran Climax, ZR=Weapon Set, L=Lock-On,      ZL=Dodge */
+ *   Type A: L=Umbran Climax, ZL=Lock-On,    R=Weapon Set,  ZR=Dodge
+ *   Type B: L=Umbran Climax, R=Lock-On,     ZL=Weapon Set, ZR=Dodge
+ *   Type C: ZL=Umbran Climax, L=Lock-On,    ZR=Weapon Set, R=Dodge
+ *   Type D: R=Umbran Climax, ZR=Lock-On,    L=Weapon Set,  ZL=Dodge */
 static inline void rb_preset(int type, uint8_t out[16]) {
     for (int i = 0; i < 16; i++) out[i] = (uint8_t)i;
     switch (type) {

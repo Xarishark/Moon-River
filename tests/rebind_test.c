@@ -24,19 +24,19 @@ int main(void) {
     /* Type A: identity */
     rb_preset(0, r);
     check(r[RB_L] == RB_L && r[RB_ZL] == RB_ZL && r[RB_R] == RB_R && r[RB_ZR] == RB_ZR,
-          "Type A: L=Umbran Climax, ZL=Weapon Set, R=Lock-On, ZR=Dodge");
+          "Type A: L=Umbran Climax, ZL=Lock-On, R=Weapon Set, ZR=Dodge");
     /* Type B: R <-> ZL */
     rb_preset(1, r);
     check(r[RB_L] == RB_L && r[RB_ZL] == RB_R && r[RB_R] == RB_ZL && r[RB_ZR] == RB_ZR,
-          "Type B: L=Umbran Climax, R=Weapon Set, ZL=Lock-On, ZR=Dodge");
+          "Type B: L=Umbran Climax, R=Lock-On, ZL=Weapon Set, ZR=Dodge");
     /* Type C: L <-> ZL, R <-> ZR */
     rb_preset(2, r);
     check(r[RB_L] == RB_ZL && r[RB_ZL] == RB_L && r[RB_R] == RB_ZR && r[RB_ZR] == RB_R,
-          "Type C: ZL=Umbran Climax, L=Weapon Set, ZR=Lock-On, R=Dodge");
+          "Type C: ZL=Umbran Climax, L=Lock-On, ZR=Weapon Set, R=Dodge");
     /* Type D: L <-> R, ZL <-> ZR */
     rb_preset(3, r);
     check(r[RB_L] == RB_R && r[RB_ZL] == RB_ZR && r[RB_R] == RB_L && r[RB_ZR] == RB_ZL,
-          "Type D: R=Umbran Climax, ZR=Weapon Set, L=Lock-On, ZL=Dodge");
+          "Type D: R=Umbran Climax, ZR=Lock-On, L=Weapon Set, ZL=Dodge");
 
     /* 2. rb_valid rejects duplicates and out-of-range entries */
     rb_preset(0, r);

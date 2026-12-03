@@ -18,7 +18,7 @@ int prompts_apply_menu_swap_at(int want_swap, uint32_t *swap_flag, uint32_t *con
 
 static int g_fam = 1, g_letter = 0, g_mouse = 1, g_swap = 0;
 static int g_kb[24] = {
-    0x02, 0x20, 0x01, 'E', 'C', 0x04, 'R', 'F', 'Q', 0xA0, 0x1B, 0x09,
+    0x02, 0x20, 0x01, 'E', 'C', 0x04, 'R', 'Q', 'F', 0xA0, 0x1B, 0x09,
     0x25, 0x26, 0x27, 0x28, 'A', 'W', 'D', 'S', 'J', 'I', 'L', 'K'
 };
 int nnpad_button_prompts(void) { return g_fam; }
