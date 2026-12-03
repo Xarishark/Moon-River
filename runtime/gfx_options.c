@@ -171,7 +171,7 @@ static const char *const k_default_ini =
 ";   Characters and effects that move on their own can leave faint trails. About 0.5 to 2 ms of\r\n"
 ";   GPU time a frame, more at higher internal resolutions.\r\n"
 ";   fsr3_quality .. fsr3_ultra_performance: the scene is drawn smaller (1/1.5, 1/1.7, 1/2, 1/3 of the internal resolution\r\n"
-";   across, never below 900p) and FSR 3.1 upscales it to the internal resolution: faster, a little softer. Above 900p only.\r\n"
+";   across, never below the game's own 720p) and FSR 3.1 upscales it to the internal resolution: faster, a little softer. Above 720p only.\r\n"
 "; upscaler = ... | dlaa | dlss_quality | dlss_balanced | dlss_performance | dlss_ultra_performance      (experimental)\r\n"
 ";   NVIDIA DLSS in FSR's place at the same scales (dlaa: at the internal resolution). NVIDIA RTX on Windows only, and it\r\n"
 ";   needs your own copy of nvngx_dlss.dll beside moon-river-launcher.exe (take it from a game that has DLSS; it is not shipped\r\n"
