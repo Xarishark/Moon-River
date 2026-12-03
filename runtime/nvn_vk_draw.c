@@ -965,6 +965,8 @@ static float rs_scale(void) {
         g_rs_mode = gfx_options()->upscaler;
         float r = v / fsr_ratio(g_rs_mode);
         g_rs_r = r >= 1.0f ? r : v < 1.0f ? v : 1.0f;
+        if (g_rs_r != r && g_rs_mode >= 2)         /* [issue 42] the log says when a mode is held at the floor (Ultra Performance at 1080p draws 720p, not 360p) */
+            printf("nvn_vk_scale: upscaler mode %d asks for the scene at %.0f %% of the game's 720p: it is drawn at %.0f %% (never below the game's own size)%s\n", g_rs_mode, (double)r * 100.0, (double)g_rs_r * 100.0, g_rs_r == v ? ", which is the internal resolution: the mode only smooths edges here" : "");
         MemoryBarrier();                            /* the workers read RS_ON: both scales before g_rs says they are made */
         g_rs = v;
     }
