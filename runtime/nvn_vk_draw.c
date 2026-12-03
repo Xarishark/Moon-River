@@ -5905,7 +5905,8 @@ static void tall2d_begin(const Cmd *m, int indexed) {
     } else {
         if (full_16_9 && x0 <= 10.0f && x1 >= 1270.0f)
             g_tall_menu_bg = 1;
-        else if (!g_tall_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f)
+        else if (!g_tall_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f &&
+                 y1 >= 410.0f)   /* a menu panel reaches below the middle (436 or more); the chapter card's entry glow (388 at most) does not */
             g_tall_menu_bg = 1;
         int tall_hud = !gfx_options()->hud_centre && (g_tall_hud_seen || (!g_tall_menu_bg && !g_tall_menu_prev));
         int has_scr = hi - lo <= 64 && y1 - y0 > 1.0f && uw_has_screen_tex(1280);
