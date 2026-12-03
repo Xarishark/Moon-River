@@ -56,7 +56,7 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
 ## Requirements
 
 - A legitimate dump of **Bayonetta 2** (Nintendo Switch, v1.2 / update v131072), either:
-  - **NSP / XCI files** dumped from your own console (your base game `.nsp`/`.xci` + Update 1.2 `.nsp`, or a merged `.xci`/`.nsp`, or a folder holding both) together with your own `prod.keys` (auto-detected beside the packages or in `~/.switch/prod.keys`, or passed with `--keys`). Moon River extracts everything locally and ships no keys or game data.
+  - **NSP / XCI files** dumped from your own console (your base game `.nsp`/`.xci` + Update 1.2 `.nsp`, or a merged `.xci`/`.nsp`, or a folder holding both) together with your own `prod.keys` (auto-detected beside the packages or in `~/.switch/prod.keys`, or passed with `--keys`), and for packages with a console-personalized ticket your `title.keys` (beside `prod.keys`, or passed with `--title-keys`). Moon River extracts everything locally and ships no keys or game data.
   - **An extracted dump folder** containing `exefs/` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`, …) and `romfs/`.
 - **Build tools**: Rust (`cargo`), `clang` + `lld` (LLVM 19+), `cmake` + `ninja` (for the launcher).
 - **System libraries** (Linux): SDL3, Vulkan headers, `glslang`, FFmpeg (`libavformat`, `libavcodec`, `libswscale`,
@@ -74,7 +74,7 @@ cargo build --release --manifest-path tools/mrbuild/Cargo.toml
 
 ```bash
 # Directly from your NSP/XCI files:
-./tools/mrbuild/target/release/mrbuild setup --dump <base.nsp|.xci> --update <update-1.2.nsp> [--keys <prod.keys>]
+./tools/mrbuild/target/release/mrbuild setup --dump <base.nsp|.xci> --update <update-1.2.nsp> [--keys <prod.keys>] [--title-keys <title.keys>]
 
 # Or from an already-extracted dump folder:
 ./tools/mrbuild/target/release/mrbuild setup --dump /path/to/your/bayonetta2/dump

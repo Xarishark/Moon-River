@@ -158,7 +158,9 @@ fn nca_matches_main_bid(nca: &Nca, want_bid: Option<&str>) -> bool {
 impl TitleSet {
     /// Open one or more `.nsp` / `.xci` files, decrypt NCA headers using `prod.keys`, and resolve
     /// the target game's Program 0 (base + update).
-    pub fn open(files: &[PathBuf], explicit_keys: Option<&Path>, repo: Option<&Path>) -> Result<Self, String> {
+    /// `title_keys` (`--title-keys`): the player's `title.keys`; without it, a `title.keys` beside `prod.keys` or the
+    /// package files is read when there is one.
+    pub fn open(files: &[PathBuf], explicit_keys: Option<&Path>, title_keys: Option<&Path>, repo: Option<&Path>) -> Result<Self, String> {
         if files.is_empty() {
             return Err("no NSP or XCI files provided".into());
         }
@@ -186,9 +188,14 @@ impl TitleSet {
             })?,
         };
 
-        let mut keys = KeySet::load_prod_keys(&keys_path)?;
-        // Also check for title.keys beside the package files
-        for d in &hint_dirs {
+        if let Some(tk) = title_keys {
+            if !tk.is_file() {
+                return Err(format!("--title-keys {}: file not found", tk.display()));
+            }
+        }
+        let mut keys = KeySet::load_prod_keys(&keys_path, title_keys)?;
+        // Also check for title.keys beside the package files, when none was given
+        for d in hint_dirs.iter().filter(|_| title_keys.is_none()) {
             let tk = d.join("title.keys");
             if tk.is_file() {
                 if let Ok(t) = fs::read_to_string(&tk) {
@@ -360,10 +367,11 @@ impl TitleSet {
     }
 }
 
-/// CLI subcommand: `mrbuild extract <file_or_dir>... [--update <file>] [--keys <prod.keys>] --out <dir>`
+/// CLI subcommand: `mrbuild extract <file_or_dir>... [--update <file>] [--keys <prod.keys>] [--title-keys <title.keys>] --out <dir>`
 pub fn main_extract(args: &[String], repo: &Path) -> Result<(), String> {
     let mut inputs: Vec<PathBuf> = Vec::new();
     let mut keys: Option<PathBuf> = None;
+    let mut title_keys: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
 
     let mut it = args.iter();
@@ -380,6 +388,7 @@ pub fn main_extract(args: &[String], repo: &Path) -> Result<(), String> {
         };
         match k {
             "--keys" => keys = Some(PathBuf::from(val()?)),
+            "--title-keys" => title_keys = Some(PathBuf::from(val()?)).filter(|p| !p.as_os_str().is_empty()),
             "--out" => out = Some(PathBuf::from(val()?)),
             "--update" | "--dump" => inputs.push(PathBuf::from(val()?)),
             "--repo" => {
@@ -391,7 +400,7 @@ pub fn main_extract(args: &[String], repo: &Path) -> Result<(), String> {
     }
 
     if inputs.is_empty() {
-        return Err("usage: mrbuild extract <base.nsp|.xci|folder> [<update.nsp>] [--keys <prod.keys>] --out <folder>".into());
+        return Err("usage: mrbuild extract <base.nsp|.xci|folder> [<update.nsp>] [--keys <prod.keys>] [--title-keys <title.keys>] --out <folder>".into());
     }
     let out_dir = out.ok_or("extract: --out <folder> is required")?;
 
@@ -412,7 +421,7 @@ pub fn main_extract(args: &[String], repo: &Path) -> Result<(), String> {
         }
     }
 
-    let ts = TitleSet::open(&pkg_files, keys.as_deref(), Some(repo))?;
+    let ts = TitleSet::open(&pkg_files, keys.as_deref(), title_keys.as_deref(), Some(repo))?;
     println!("keys: {}", ts.keys_path.display());
     println!("extracting {} -> {}", DISPLAY_NAME, out_dir.display());
     let n_exe = ts.extract_exefs(&out_dir.join("exefs"))?;
@@ -746,7 +755,7 @@ mod tests {
         fs::write(&base_xci_path, build_xci(&[("base.nca", &base_nca)], true)).unwrap();
         fs::write(&upd_nsp_path, build_pfs0(&[("upd0.nca", &upd_nca), ("upd.tik", &upd_tik)])).unwrap();
 
-        let ts = TitleSet::open(&[base_xci_path.clone(), upd_nsp_path.clone()], Some(&keys_path), None).unwrap();
+        let ts = TitleSet::open(&[base_xci_path.clone(), upd_nsp_path.clone()], Some(&keys_path), None, None).unwrap();
 
         let out_a = dir.join("out_a");
         ts.extract_exefs(&out_a.join("exefs")).unwrap();
@@ -771,7 +780,7 @@ mod tests {
             build_xci(&[("base.nca", &base_nca), ("upd0.nca", &upd_nca), ("upd.tik", &upd_tik)], false),
         )
         .unwrap();
-        let ts_super = TitleSet::open(&[super_xci], Some(&keys_path), None).unwrap();
+        let ts_super = TitleSet::open(&[super_xci], Some(&keys_path), None, None).unwrap();
         let romfs = ts_super.open_romfs().unwrap();
         let ((cnt, _, _), _) = romfs.manifest();
         assert_eq!(cnt, 2);
@@ -813,13 +822,13 @@ mod tests {
         );
         let rev_xci = dir.join("rev_cart.xci");
         fs::write(&rev_xci, build_xci(&[("rev.nca", &rev_nca)], false)).unwrap();
-        let ts_rev = TitleSet::open(&[rev_xci], Some(&keys_path), None).unwrap();
+        let ts_rev = TitleSet::open(&[rev_xci], Some(&keys_path), None, None).unwrap();
         assert_eq!(ts_rev.open_exefs().unwrap().read_file("main.npdm").unwrap().as_deref(), Some(&b"META-rev"[..]));
 
         // ---- 6. Test Scenario D: Error paths (base-only old version, update-only missing base)
-        let base_only = TitleSet::open(&[base_xci_path], Some(&keys_path), None);
+        let base_only = TitleSet::open(&[base_xci_path], Some(&keys_path), None, None);
         assert!(base_only.err().unwrap().contains(UPDATE_LABEL));
-        let upd_only = TitleSet::open(&[upd_nsp_path], Some(&keys_path), None);
+        let upd_only = TitleSet::open(&[upd_nsp_path], Some(&keys_path), None, None);
         assert!(upd_only.err().unwrap().contains("base game"));
 
         fs::remove_dir_all(&dir).unwrap();
