@@ -116,7 +116,7 @@ static const Row k_rows[] = {
      {"360p", "540p", "720p", "900p", "1080p", "1440p", "1800p", "4K"}, 0},
     {"shadow_scale", "Shadow resolution", "Shadow map resolution multiplier. Higher values sharpen shadows at extra GPU and VRAM cost. Applies when this panel closes.", "MR_SHADOW_SCALE", "1", A_SCALE, 0,
      {"1", "2", "4"}, {"1\xC3\x97 (Native)", "2\xC3\x97 (High)", "4\xC3\x97 (Ultra)"}, 0},
-    {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS or FSR 4. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 900p). DLAA, DLSS and FSR 4 need your own DLLs beside moon-river-launcher.exe, else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
+    {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS or FSR 4. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 720p; the scene is never drawn below 720p). DLAA, DLSS and FSR 4 need your own DLLs beside moon-river-launcher.exe, else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
      {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance", "dlaa", "dlss_quality", "dlss_balanced", "dlss_performance", "dlss_ultra_performance",
       "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance"},
      {"Off", "FSR 3 Native AA", "FSR 3 Quality", "FSR 3 Balanced", "FSR 3 Performance", "FSR 3 Ultra Performance", "DLAA", "DLSS Quality", "DLSS Balanced", "DLSS Performance", "DLSS Ultra Performance",
