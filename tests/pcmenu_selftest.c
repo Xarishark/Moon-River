@@ -47,13 +47,13 @@ int nnpad_bind_set(const unsigned char *b) {
 #define TKB2(a, b) ((a) | ((b) << 8))
 static const int g_tkb_def[25] = {
     TKB2(VK_RBUTTON, VK_RETURN), TKB2(VK_SPACE, VK_BACK), VK_LBUTTON, 'E', 'C', TKB2(VK_MBUTTON, 'V'),
-    'R', 'F', TKB2('Q', VK_XBUTTON1), VK_LSHIFT, VK_ESCAPE, VK_TAB,
+    'R', TKB2('Q', VK_XBUTTON1), 'F', VK_LSHIFT, VK_ESCAPE, VK_TAB,
     TKB2(VK_LEFT, '1'), TKB2(VK_UP, '2'), TKB2(VK_RIGHT, '3'), TKB2(VK_DOWN, 'T'),
     'A', 'W', 'D', 'S', 'J', 'I', 'L', 'K', VK_LCONTROL
 };
 static int g_tkb[25] = {
     TKB2(VK_RBUTTON, VK_RETURN), TKB2(VK_SPACE, VK_BACK), VK_LBUTTON, 'E', 'C', TKB2(VK_MBUTTON, 'V'),
-    'R', 'F', TKB2('Q', VK_XBUTTON1), VK_LSHIFT, VK_ESCAPE, VK_TAB,
+    'R', TKB2('Q', VK_XBUTTON1), 'F', VK_LSHIFT, VK_ESCAPE, VK_TAB,
     TKB2(VK_LEFT, '1'), TKB2(VK_UP, '2'), TKB2(VK_RIGHT, '3'), TKB2(VK_DOWN, 'T'),
     'A', 'W', 'D', 'S', 'J', 'I', 'L', 'K', VK_LCONTROL
 };
@@ -220,12 +220,16 @@ int main(int argc, char **argv) {
     /* Controls subpage: open, cycle Preset, capture a button via pad with swap-on-conflict, return to page 0 */
     {
         int ctr = row_of("controls"), pr = row_of("bind_preset"), dr = row_of("bind_dodge"), jr = row_of("bind_jump");
-        assert(ctr >= 0 && pr >= 0 && dr >= 0 && jr >= 0);
+        int lockr = row_of("bind_lock"), wepr = row_of("bind_weapon");
+        assert(ctr >= 0 && pr >= 0 && dr >= 0 && jr >= 0 && lockr >= 0 && wepr >= 0);
         assert(activate(ctr, 1) == 1 && g_page == 1 && g_sel == pr);
         assert(!g_bind_on && !strcmp(val_name(pr), "Game (Type B)"));
-        /* Preset: Game -> Type A -> Type C */
-        change(pr, 1, 0); assert(g_bind_on && g_cur[pr] == 1 && g_cur[dr] == RB_ZR);
-        change(pr, 1, 0); change(pr, 1, 0); assert(g_cur[pr] == 3 && g_cur[dr] == RB_R);
+        /* Type B (from Game's setting): Lock-On = R, Weapon Set = ZL */
+        assert(g_cur[lockr] == RB_R && g_cur[wepr] == RB_ZL);
+        /* Preset: Game -> Type A (Lock-On = ZL, Weapon Set = R) -> Type B -> Type C */
+        change(pr, 1, 0); assert(g_bind_on && g_cur[pr] == 1 && g_cur[dr] == RB_ZR && g_cur[lockr] == RB_ZL && g_cur[wepr] == RB_R);
+        change(pr, 1, 0); assert(g_cur[pr] == 2 && g_cur[lockr] == RB_R && g_cur[wepr] == RB_ZL);
+        change(pr, 1, 0); assert(g_cur[pr] == 3 && g_cur[dr] == RB_R && g_cur[lockr] == RB_L && g_cur[wepr] == RB_ZR);
         /* Reset to Type A, then arm capture on Dodge and press B on the pad -> swaps Dodge(ZR) <-> Jump(B) */
         set_value(pr, 1); assert(g_cur[dr] == RB_ZR && g_cur[jr] == RB_B);
         AcquireSRWLockExclusive(&g_lock);
@@ -248,7 +252,10 @@ int main(int argc, char **argv) {
         int kbr = row_of("kb_controls"), rsr = row_of("kb_reset");
         int mcam = row_of("mouse_camera"), msens = row_of("mouse_sensitivity"), minv = row_of("mouse_invert_y"), mspin = row_of("mouse_spin");
         int kick = row_of("kb_kick"), dodge = row_of("kb_dodge"), jump = row_of("kb_jump"), move_u = row_of("kb_move_u");
-        assert(kbr >= 0 && rsr >= 0 && mcam >= 0 && msens >= 0 && minv >= 0 && mspin >= 0 && kick >= 0 && dodge >= 0 && jump >= 0 && move_u >= 0);
+        int kblock = row_of("kb_lock"), kbweap = row_of("kb_weapon");
+        assert(kbr >= 0 && rsr >= 0 && mcam >= 0 && msens >= 0 && minv >= 0 && mspin >= 0 && kick >= 0 && dodge >= 0 && jump >= 0 && move_u >= 0 && kblock >= 0 && kbweap >= 0);
+        assert(k_rows[kblock].slot == RB_ZL && k_rows[kbweap].slot == RB_R);
+        assert(g_tkb[RB_ZL] == 'F' && g_tkb[RB_R] == TKB2('Q', VK_XBUTTON1));
         assert(activate(kbr, 1) == 1 && g_page == 2 && g_sel == rsr);
         /* Mouse camera settings */
         change(msens, 1, 0); assert(fabsf(g_msens - 1.25f) < 0.01f && !nnpad_kb_is_default());

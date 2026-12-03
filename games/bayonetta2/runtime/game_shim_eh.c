@@ -951,7 +951,7 @@ void recomps_rebind_action(Ctx *c, int for_p1) {
 }
 
 /* Called at entry to f_7100bd1b0c (inline button-prompt table lookup):
- *   - Dynamic gameplay IDs 102/113/114/115 (Weapon Set, Umbran Climax, Dodge, Lock-On) always remap;
+ *   - Dynamic gameplay IDs 102/113/114/115 (Lock-On, Umbran Climax, Dodge, Weapon Set) always remap;
  *   - Fixed gameplay IDs (2..9, 13..16, 18, 20, 21, 22) remap during gameplay while menu buttons
  *     (and IDs 0 Confirm / 1 Cancel everywhere) stay untouched. */
 void recomps_rebind_guide_entry(Ctx *c) {
