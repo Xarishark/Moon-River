@@ -532,9 +532,13 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
         float fl = sqrtf(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]), pl = sqrtf(F.prev_fwd[0] * F.prev_fwd[0] + F.prev_fwd[1] * F.prev_fwd[1] + F.prev_fwd[2] * F.prev_fwd[2]);
         float dot = fl > 0 && pl > 0 ? (fwd[0] * F.prev_fwd[0] + fwd[1] * F.prev_fwd[1] + fwd[2] * F.prev_fwd[2]) / (fl * pl) : 1.0f;
         float dx = pos[0] - F.prev_pos[0], dy = pos[1] - F.prev_pos[1], dz = pos[2] - F.prev_pos[2];
-        cut = dot < 0.9f || dx * dx + dy * dy + dz * dz > 25.0f;
+        /* shortcut: a camera cut is guessed (25 degrees or 100 units in a frame); a game signal would be exact. [issue 42] The move was
+         * 5 units, Witch Time's: this game's camera does 5 to 11 a frame in ordinary play (a v0.8.0 log: 6,479 of 9,000 runs reset
+         * with turns under 2 degrees), its real cuts turn 60 degrees and more or jump by hundreds. A move the limit lets through
+         * still has true vectors: both frames' matrices are known. */
+        cut = dot < 0.9f || dx * dx + dy * dy + dz * dz > 100.0f * 100.0f;
         if (cut && F.ran == F.frame - 1 && (F.why[2] < 8 || F.why[2] % 600 == 0))      /* [issue 42] the log says what tripped it: a game whose camera moves like this in play resets all the time */
-            printf("nvn_vk_fsr: camera cut guessed at run %lld: turned %.1f degrees (limit 25.8), moved %.2f units (limit 5), %d perspective cameras in the frame\n", (long long)F.runs, (double)(acosf(dot > 1.0f ? 1.0f : dot < -1.0f ? -1.0f : dot) * 57.29578f), (double)sqrtf(dx * dx + dy * dy + dz * dz), F.ncam);      /* shortcut: a camera cut is guessed (25 degrees or 5 units in a frame); a game signal would be exact */
+            printf("nvn_vk_fsr: camera cut guessed at run %lld: turned %.1f degrees (limit 25.8), moved %.2f units (limit 100), %d perspective cameras in the frame\n", (long long)F.runs, (double)(acosf(dot > 1.0f ? 1.0f : dot < -1.0f ? -1.0f : dot) * 57.29578f), (double)sqrtf(dx * dx + dy * dy + dz * dz), F.ncam);      /* shortcut: a camera cut is guessed (25 degrees or 5 units in a frame); a game signal would be exact */
     }
     int reset = F.fresh || !F.have_prev || F.ran != F.frame - 1 || cut;
     if (reset) F.why[F.fresh || !F.have_prev ? 0 : F.ran != F.frame - 1 ? 1 : 2]++;      /* [issue 42] for the log: new images, a frame without a run before this one, a camera cut guessed */
