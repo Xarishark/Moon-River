@@ -75,6 +75,12 @@ Mostly for developers; `--repo <folder>` names the checkout (default: the curren
 - `mods-tree <mods folder> [<main NSO>] [--ini=<mods.ini>]` (the launcher's Mods window),
   `mods-apply <mods folder> <main NSO> <in.elf> <out.elf> [--ini=<mods.ini>]`.
 - `sha256 <file>` (the launcher's updater).
+- `runtimes --accept-licenses <nvidia,amd>`: the vendors' upscaler files (`src/runtimes.rs`), downloaded once the player
+  accepted that vendor's licence: NVIDIA DLSS (Windows and Linux) and AMD FSR 4 (Windows), each from the vendor's GitHub
+  at one pinned commit, checked against its SHA-256 and put beside `moon-river-launcher(.exe)`. The launcher's Get DLSS /
+  Get FSR 4 run it, and `setup --accept-licenses` (RecompLauncher's ticks) does the same before the build. A file already
+  there with the pinned SHA-256 is kept; a vendor whose files are there in another version (the player's own) is left
+  alone.
 - `nvn-procs [<sdk.elf>] [name...]`: the sdk's NVN entry points, for `games/standin/lifter/sdklift_roots.txt`.
 - `fps-census <census at 60> <census above 60> [<fps_sites.txt>] [--all]` (`Witch Time's docs/STATUS.md`, "Frame rates above 60").
 - `lprof <lprof.txt> [threads (6)] [functions per list (25)]`: an `MR_LPROF` sample file (Linux).

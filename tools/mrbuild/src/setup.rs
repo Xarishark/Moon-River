@@ -73,6 +73,7 @@ const WINDOWS_LIBS: [(&str, &str, &str); 4] = [
 ];
 
 const USAGE: &str = "usage: mrbuild setup [--dump <folder|.nsp|.xci>] [--update <.nsp|.xci>] [--keys <prod.keys>] [--title-keys <title.keys>] [--jobs N] [--only <step> | --from <step>] [--status] [--accept-modified] [--move-dump]
+                     [--accept-licenses <nvidia,amd>]
                      [--mods <folder>] [--llvm <folder>] [--repo <folder>]
 steps: deps verify convert mods tables lift compile link check (tools/mrbuild/README.md, \"Steps\", describes them)";
 
@@ -94,6 +95,7 @@ struct Args {
     status: bool,
     accept_modified: bool,
     move_dump: bool,
+    accept_licenses: Vec<crate::runtimes::Vendor>,
     mods: Option<String>,
     llvm: Option<String>,
     repo: Option<String>,
@@ -111,6 +113,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         status: false,
         accept_modified: false,
         move_dump: false,
+        accept_licenses: Vec::new(),
         mods: None,
         llvm: None,
         repo: None,
@@ -147,6 +150,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--status" => a.status = true,
             "--accept-modified" => a.accept_modified = true,
             "--move-dump" => a.move_dump = true,
+            "--accept-licenses" => {
+                for v in crate::runtimes::parse_list(&val()?)? {
+                    if !a.accept_licenses.contains(&v) {
+                        a.accept_licenses.push(v);
+                    }
+                }
+            }
             "--mods" => a.mods = Some(val()?),
             "--llvm" => a.llvm = Some(val()?),
             "--repo" => a.repo = Some(val()?),
@@ -1291,6 +1301,10 @@ pub fn main(args: &[String]) -> i32 {
             ));
         }
         return 0;
+    }
+    // RecompLauncher's licence ticks (recomplauncher.json): optional, so a failed download is a warning and the build goes on
+    if !cx.a.accept_licenses.is_empty() && crate::runtimes::fetch(Path::new(&repo), &cx.a.accept_licenses, &mut |l| say(l)).is_err() {
+        say("runtimes: not downloaded (above), the build goes on; the game runs FSR 3.1 in its place. Prepare again to retry.");
     }
     if (cx.a.dump.is_some() && old_dump.is_some() && cx.dump != old_dump)
         || (cx.a.update.is_some() && cx.update != old_update)

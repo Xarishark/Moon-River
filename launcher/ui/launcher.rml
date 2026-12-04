@@ -238,6 +238,8 @@
 			<p data-if="tab == 2">FSR 3.1, DLSS, FSR 4, sharpness and frame generation.</p>
 			<p data-if="tab == 3">Prompts and menu buttons. Controller and keyboard &amp; mouse bindings are in the game's own panel.</p>
 			<p class="small" data-if="tab == 1 &amp;&amp; tex_note != ''">{{ tex_note }}</p>
+			<p class="small" data-if="tab == 2 &amp;&amp; vendor_why != ''">{{ vendor_why }}</p>
+			<p class="small" data-if="tab == 2 &amp;&amp; (get_dlss || get_fsr4)"><span data-if="get_dlss">Get DLSS accepts the NVIDIA RTX SDKs license (github.com/NVIDIA/DLSS) and downloads NVIDIA's files. </span><span data-if="get_fsr4">Get FSR 4 accepts the AMD FSR SDK license (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and downloads AMD's files. </span>They stay in this folder: never share it with them.</p>
 		</div>
 		<div class="col settings-col">
 			<div class="rows">
@@ -261,6 +263,16 @@
 						<div class="btn small-btn side" data-if="tex_switch != ''" data-event-click="switch_textures()"><span>{{ tex_switch }}</span></div>
 						<div class="btn small-btn side" data-if="tex_action != ''" data-event-click="convert_textures()"><span>{{ tex_action }}</span></div>
 						<div class="btn small-btn side" data-if="tex_remove" data-event-click="remove_textures()"><span>Remove</span></div>
+					</div>
+				</div>
+				<div class="rw tex" data-if="tab == 2 &amp;&amp; vendor_row">
+					<div class="k">
+						<div class="rw-name">Upscaler files</div>
+						<div class="rw-note">{{ vendor_note }}</div>
+					</div>
+					<div class="v sc">
+						<div class="btn small-btn side" data-if="get_dlss" data-event-click="get_dlss()"><span>Get DLSS</span></div>
+						<div class="btn small-btn side" data-if="get_fsr4" data-event-click="get_fsr4()"><span>Get FSR 4</span></div>
 					</div>
 				</div>
 				<div class="rw tex" data-if="tab == 0">
