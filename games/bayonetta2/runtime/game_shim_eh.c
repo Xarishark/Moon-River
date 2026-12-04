@@ -280,6 +280,55 @@ void recomps_evfix_test(Ctx *c) {
             ulast = n; ulines++;
         }
     }
+    /* Debug aids (issue #60). RECOMPS_EVENT_LOG=1: the eight event slots and the room, each time one changes.
+     * RECOMPS_EVENT_PLAY=<update>,<kind>,<event hex>,<room hex>: asks the game to play that event (its own call,
+     * 0x7100e1a6bc); only an event the current room can load starts, any other goes to state 6. */
+    static int elog = -1, pkind, psub; static unsigned pid, eseen[8][5], eroom; static long long pat = -2, eupd;
+    if (elog < 0) {
+        const char *e = getenv("RECOMPS_EVENT_LOG"), *p = getenv("RECOMPS_EVENT_PLAY");
+        elog = e && atoi(e);
+        if (!p || sscanf(p, "%lld,%d,%x,%x", &pat, &pkind, (unsigned *)&psub, &pid) != 4) pat = -1;
+    }
+    eupd++;
+    if (elog) {
+        uint64_t tb = rd64(0x7101871808ULL), rm = rd64(0x71018669e8ULL);
+        unsigned room = rm ? rd32(rm + 44) : 0;
+        if (room != eroom) { printf("events: LOG: update %lld: room %x\n", eupd, room); fflush(stdout); eroom = room; }
+        for (int i = 0; tb && i < 8; i++) {
+            unsigned now[5] = { rd32(tb + 64 * i), rd32(tb + 64 * i + 4), rd32(tb + 64 * i + 8), rd32(tb + 64 * i + 12), rd32(tb + 64 * i + 20) };
+            if (!memcmp(now, eseen[i], sizeof now)) continue;
+            memcpy(eseen[i], now, sizeof now);
+            printf("events: LOG: update %lld: slot %d flags %x key %x,%x,%x state %u\n", eupd, i, now[0], now[1], now[2], now[3], now[4]);
+            fflush(stdout);
+        }
+    }
+    if (pat >= 0 && eupd == pat) {
+        Ctx save = *c;
+        c->x[31] -= 32;
+        wr32(c->x[31], (uint32_t)pkind); wr32(c->x[31] + 4, (uint32_t)psub); wr32(c->x[31] + 8, pid);
+        c->x[0] = c->x[31]; c->x[30] = 0;
+        call_indirect(c, 0x7100e1a6bcULL);
+        printf("events: PLAY: event %x,%x,%x asked for at update %lld: %s\n", pkind, psub, pid, eupd, c->x[0] ? "taken" : "refused");
+        fflush(stdout);
+        *c = save;
+    }
+    /* RECOMPS_PHASE_JUMP=<update>,<phase hex>,<NAME>: asks the game to go to that phase at that named step, with its own
+     * "go to phase" call (0x71009935a8, what its menus use). The names are in the game's code: P450_START, P460_EVENT, ... */
+    static long long jat = -2; static unsigned jid; static char jname[33];
+    if (jat == -2) {
+        const char *j = getenv("RECOMPS_PHASE_JUMP");
+        if (!j || sscanf(j, "%lld,%x,%32[^,]", &jat, &jid, jname) != 3) jat = -1;
+    }
+    if (jat >= 0 && eupd == jat && rd64(0x71018668f8ULL)) {
+        Ctx save = *c;
+        c->x[31] -= 48;
+        for (int i = 0; i < 33; i++) wr8(c->x[31] + i, (uint8_t)jname[i]);
+        c->x[0] = rd64(0x71018668f8ULL); c->x[1] = jid; c->x[2] = c->x[31]; c->x[30] = 0;
+        call_indirect(c, 0x71009935a8ULL);
+        *c = save;
+        printf("events: JUMP: phase %x %s asked for at update %lld\n", jid, jname, eupd);
+        fflush(stdout);
+    }
     if (ev == -2) {
         const char *e = getenv("RECOMPS_EVENT_TEST");
         ev = -1;
