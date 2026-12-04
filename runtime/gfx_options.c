@@ -25,7 +25,7 @@ static const char *const k_default_ini =
 "; Delete the file to get it written again with these defaults. A line starting with ';' is a comment.\r\n"
 "; A new version updates these comments and adds its new keys when the game starts. Your values stay; the file as it was\r\n"
 "; goes to graphics.ini.bak, which is where your own comments are then.\r\n"
-"; Every value below is the default; the defaults draw exactly what the game draws on the console.\r\n"
+"; Every value below is the default; the defaults draw what the game draws on the console, but for deband (on).\r\n"
 "\r\n"
 "; renderer = vulkan | opengl\r\n"
 ";   vulkan: the default since 2026-10-09. opengl: the first renderer (NVIDIA only), kept as a fallback.\r\n"
@@ -164,6 +164,11 @@ static const char *const k_default_ini =
 "; film_grain = on | off      (Vulkan)\r\n"
 ";   on: the game's moving noise over the picture. off: a clean picture; the vignette stays. Applies while the game runs.\r\n"
 "film_grain = on\r\n"
+"\r\n"
+"; deband = on | off      (Vulkan)\r\n"
+";   on: smooths the blocky colour bands of dark skies, fog and glows at the present (edges and texture are kept).\r\n"
+";   off: the picture exactly as the game draws it. Applies while the game runs.\r\n"
+"deband = on\r\n"
 "\r\n"
 "; upscaler = off | fsr3 | fsr3_quality | fsr3_balanced | fsr3_performance | fsr3_ultra_performance      (Vulkan; experimental)\r\n"
 ";   fsr3: AMD FSR 3.1 as anti-aliasing at the internal resolution: jagged edges, shimmer and the screen-door of fading\r\n"
@@ -334,6 +339,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "latency")) g_gfx_latency = !_stricmp(val, "lowest") ? 2 : !_stricmp(val, "low") ? 1 : 0;      /* track L1 (display.c latency_mode) */
         else if (!_stricmp(key, "model_lod")) o->model_lod_high = !_stricmp(val, "highest");      /* [moonriver] issue 86 */
         else if (!_stricmp(key, "film_grain")) o->no_film_grain = !_stricmp(val, "off");      /* [moonriver] issue 86 */
+        else if (!_stricmp(key, "deband")) o->no_deband = !_stricmp(val, "off");      /* [moonriver] issue #74 */
         else if (!_stricmp(key, "upscaler")) o->upscaler = upscaler_of(val);      /* [moonriver] issue 118 */
         else if (!_stricmp(key, "sharpness")) { float v = (float)atof(val) / 100.0f; o->sharpness = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
         else if (!_stricmp(key, "frame_generation_hud")) o->frame_gen_no_hud = !_stricmp(val, "off");
@@ -646,7 +652,7 @@ int gfx_option_set(const char *key, const char *val) {
     g_opt.present = t.present; g_opt.aniso = t.aniso; g_opt.aspect_stretch = t.aspect_stretch; g_opt.cutscene_fps = t.cutscene_fps;
     g_opt.overlay = t.overlay; g_opt.volume = t.volume;
     g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre;
-    g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.upscaler = t.upscaler;
+    g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.no_deband = t.no_deband; g_opt.upscaler = t.upscaler;
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;
     g_opt.frame_gen_kind = t.frame_gen_kind; g_opt.frame_gen_no_hud = t.frame_gen_no_hud;
     g_opt.hdr = t.hdr; g_opt.hdr_paper_white = t.hdr_paper_white; g_opt.hdr_peak = t.hdr_peak;      /* [moonriver] nvn_vk_draw.c reads them at every present */

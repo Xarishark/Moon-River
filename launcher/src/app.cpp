@@ -123,6 +123,7 @@ const std::vector<SettingDef>& setting_defs()
 			1, "1.0"},
 		{"shadow_scale", "Shadow resolution", "Shadow map multiplier. Higher values use more GPU and VRAM.",
 			{{"1", "1x (Native)"}, {"2", "2x (High)"}, {"4", "4x (Ultra)"}}, 1, "1"},
+		{"deband", "Debanding", "Smooths the color bands of dark skies, fog and glows.", {{"on", "On"}, {"off", "Off"}}, 1},
 		{"hdr", "HDR", "Auto follows the desktop.", {{"auto", "Auto"}, {"off", "Off"}, {"on", "On"}}, 1},
 		{"hdr_paper_white", "HDR white", "The game's white with HDR on; Auto follows the desktop.",
 			{{"auto", "Auto"}, {"100", "100 nits"}, {"150", "150 nits"}, {"200", "200 nits"}, {"250", "250 nits"}, {"300", "300 nits"}, {"400", "400 nits"}}, 1},

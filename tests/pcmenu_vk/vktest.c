@@ -73,7 +73,7 @@ const GfxOptions *gfx_options(void);
 static void present_mode_pick(void) {} static void swapchain_destroy(void) {} static LONG64 g_vk_recreated; static void rs_apply(void) {}
 typedef struct { void *win; } PresentJob; static PresentJob g_pcm_last; static void vk_present2(void *a, int p) { (void)a; (void)p; }
 typedef struct { char path[300]; uint8_t *px; int w, h, bgr; } BmpJob; static LONG g_bmp_pending; static void bmp_write_thread(BmpJob *j) { free(j->px); free(j); }
-static int g_sc_src;
+static int g_sc_src, g_present_pic;
 #define PCM_NO_CMD_SERIAL
 static uint64_t pcm_cmd_serial(void) { return 0; }
 static void pcm_stg_wait(uint64_t serial) { if (serial) cmd_wait_all(); }

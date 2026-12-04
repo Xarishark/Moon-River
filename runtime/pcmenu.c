@@ -129,6 +129,8 @@ static const Row k_rows[] = {
      {"fsr", "dlss"}, {"FSR", "DLSS"}, 0},
     {"frame_generation_hud", "Frame generation: HUD", "On: the generator also gets each frame without the HUD, so health bars and prompts stay sharp on generated pictures. Off: finished frame only. Try Off if the HUD flickers.", "MR_FG_HUD", "on", A_LIVE, 0,
      {"on", "off"}, {"On", "Off"}, 0},
+    {"deband", "Debanding", "Smooths the blocky color bands of dark skies, fog and glows. Edges and texture are kept. Off shows the picture exactly as the game draws it. Applies live.", "MR_DEBAND", "on", A_LIVE, 0,
+     {"on", "off"}, {"On", "Off"}, 0},
     {"hdr", "HDR", "Auto: HDR output while the desktop's HDR is on for this monitor. The scene's lights go above white, up to HDR peak; menus and the HUD stay at white.", NULL, "auto", A_LIVE, 0,
      {"auto", "off", "on"}, {"Auto", "Off", "On"}, 0},
     {"hdr_paper_white", "HDR white", "How bright the game's white is with HDR on. Auto: the desktop's brightness of SDR programs.", NULL, "auto", A_LIVE, 0,
