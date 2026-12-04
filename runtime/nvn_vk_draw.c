@@ -5745,7 +5745,9 @@ static int uw_fx_begin(const Cmd *m, int indexed) {
 static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     /* Camera-locked 3D backdrop quads (e.g. Angel Book cathedral hallway, drawn in both Z-prepass and color pass):
      * c4 (R.ubo[0][1]) holds row-major View[0..15] + Proj[16..31], c5 (R.ubo[0][2]) holds row-major Model 3x4.
-     * When R_view * R_model ~= I and the planar mesh fills one screen axis at ~16:9 on the other, expand the short Proj row. */
+     * When R_view * R_model ~= I and the planar mesh fills one screen axis at ~16:9 on the other, expand the short Proj row.
+     * [issue 71] A plane that shows the screen's own picture (cutscene shots inside the clock frame: the scene so far, drawn
+     * on a 16:9 plane by the frame's swaying camera) is taken without the camera lock; left alone it squeezes the picture. */
     int tall = g_rs_bh > 720 && g_rs_bw <= 1280;
     float W = (float)g_rs_bw, H = (float)g_rs_bh;
     if ((!tall && (W < 1281.0f || fabsf(R.viewport[2] - W) > 0.5f || fabsf(R.viewport[3] - 720.0f) > 0.5f)) ||
@@ -5758,16 +5760,17 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     const float *V = (const float *)P(u1->addr), *Pm = V + 16, *M = (const float *)P(u2->addr);
     if (Pm[0] <= 0.1f || Pm[5] <= 0.1f || fabsf(Pm[1]) > 1e-4f || fabsf(Pm[4]) > 1e-4f ||
         fabsf(Pm[12]) > 1e-4f || fabsf(Pm[13]) > 1e-4f || fabsf(Pm[14] + 1.0f) > 0.05f || fabsf(Pm[15]) > 1e-4f) return 0;
-    if (fabsf(M[3]) + fabsf(M[7]) + fabsf(M[11]) <= 0.01f) return 0;
+    int lock = fabsf(M[3]) + fabsf(M[7]) + fabsf(M[11]) > 0.01f;       /* 0: only the [issue 71] screen-picture plane is left */
     float VM[12];
     for (int r = 0; r < 3; r++) {
         for (int c = 0; c < 3; c++) {
             float s = V[r * 4 + 0] * M[c] + V[r * 4 + 1] * M[4 + c] + V[r * 4 + 2] * M[8 + c];
-            if (fabsf(s - (r == c ? 1.0f : 0.0f)) > 0.005f) return 0;
+            if (fabsf(s - (r == c ? 1.0f : 0.0f)) > 0.005f) lock = 0;
             VM[r * 4 + c] = s;
         }
         VM[r * 4 + 3] = V[r * 4 + 0] * M[3] + V[r * 4 + 1] * M[7] + V[r * 4 + 2] * M[11] + V[r * 4 + 3];
     }
+    if (!lock && !uw_has_screen_tex((int)(W + 0.5f))) return 0;
     uint64_t lo, hi;
     if (!uw_vrange(m, indexed, &lo, &hi) || hi - lo > 1024 || hi * stride > R.vbuf[0].size) return 0;
     float nx0 = 1e30f, nx1 = -1e30f, ny0 = 1e30f, ny1 = -1e30f, vz0 = 1e30f, vz1 = -1e30f;
@@ -5776,7 +5779,7 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         float vx = VM[0] * v[0] + VM[1] * v[1] + VM[2] * v[2] + VM[3];
         float vy = VM[4] * v[0] + VM[5] * v[1] + VM[6] * v[2] + VM[7];
         float vz = VM[8] * v[0] + VM[9] * v[1] + VM[10] * v[2] + VM[11];
-        if (vz >= -0.1f) return 0;
+        if (vz >= (lock ? -0.1f : -0.01f)) return 0;      /* [issue 71] the clock frame's plane is 0.1 from its camera */
         float cx = Pm[0] * vx + Pm[1] * vy + Pm[2] * vz + Pm[3];
         float cy = Pm[4] * vx + Pm[5] * vy + Pm[6] * vz + Pm[7];
         float cw = Pm[12] * vx + Pm[13] * vy + Pm[14] * vz + Pm[15];
@@ -5787,13 +5790,14 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         if (vz < vz0) vz0 = vz; if (vz > vz1) vz1 = vz;
     }
     if (vz1 - vz0 >= 0.5f * (-vz0)) return 0;
+    if (!lock && vz0 < -1.0f) return 0;                 /* a scene mesh that samples the screen (water, glass) is far away */
     if (tall) {
-        if (nx0 > -0.95f || nx1 < 0.95f || (ny0 <= -0.995f && ny1 >= 0.995f)) return 0;
+        if (nx0 > -0.95f || nx1 < 0.95f || (lock && ny0 <= -0.995f && ny1 >= 0.995f)) return 0;
         float scale = H / 720.0f, sy0 = ny0 * scale, sy1 = ny1 * scale;
-        int full = sy0 < -0.85f && sy1 > 0.85f && fabsf(sy0 + sy1) < 0.30f;
+        int full = sy0 < -0.85f && sy1 > 0.85f && (!lock || fabsf(sy0 + sy1) < 0.30f);      /* the clock's plane sways off centre */
         int thalf = sy0 < -0.85f && fabsf(sy1) < 0.25f;
         int bhalf = sy1 > 0.85f && fabsf(sy0) < 0.25f;
-        if (!full && !thalf && !bhalf) return 0;
+        if (!full && (!lock || (!thalf && !bhalf))) return 0;
         uint8_t tmp[4096];
         memcpy(tmp, V, (size_t)u1->size);
         ((float *)tmp)[20] *= scale; ((float *)tmp)[21] *= scale;
@@ -5805,12 +5809,12 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D(tall) f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
         return 1;
     }
-    if (ny0 > -0.95f || ny1 < 0.95f || (nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
+    if (ny0 > -0.95f || ny1 < 0.95f || (lock && nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
     float scale = W / 1280.0f, sx0 = nx0 * scale, sx1 = nx1 * scale;
-    int full = sx0 < -0.85f && sx1 > 0.85f && fabsf(sx0 + sx1) < 0.30f;
+    int full = sx0 < -0.85f && sx1 > 0.85f && (!lock || fabsf(sx0 + sx1) < 0.30f);
     int lhalf = sx0 < -0.85f && fabsf(sx1) < 0.25f;
     int rhalf = sx1 > 0.85f && fabsf(sx0) < 0.25f;
-    if (!full && !lhalf && !rhalf) return 0;
+    if (!full && (!lock || (!lhalf && !rhalf))) return 0;
     uint8_t tmp[4096];
     memcpy(tmp, V, (size_t)u1->size);
     ((float *)tmp)[16] *= scale; ((float *)tmp)[17] *= scale;
