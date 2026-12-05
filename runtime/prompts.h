@@ -10,7 +10,8 @@
 uint64_t prompts_state_key(void);
 
 /* Returns >0 (game-defined atlas id) when this texture's dimensions, format and swizzled bytes match a known
- * unmodified button prompt atlas, else 0. External RomFS prompt mods have different bytes and return 0. */
+ * unmodified button prompt atlas (or its button cells do, for a translation mod), else 0. External RomFS prompt
+ * mods redraw the buttons and return 0. */
 int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_t data_size, const uint8_t *swizzled);
 
 /* Patches level 0 tightly-packed texels (RGBA8 or BC3 blocks) in-place for the current prompt family / bindings. */

@@ -1,7 +1,8 @@
 /* Built-in PlayStation / Xbox / Keyboard & Mouse button prompts for Bayonetta 2 (v1.2).
  *
  * Identifies the game's unmodified Switch button-prompt textures at upload time by (format, dimensions, data_size,
- * full hash) and patches their button cells in-place on the deswizzled CPU buffer before GPU upload:
+ * full hash, or for core_sys_btn the button cells alone) and patches their button cells in-place on the deswizzled CPU
+ * buffer before GPU upload:
  *   - core_sys_btn (256x256 RGBA8, all 5 regional packings covering JP/US/KO/SC/TC, DE, ES, FR, IT):
  *     all menu, HUD, tutorial, combo-list, QTE and action-prompt buttons; non-button icons (kick/punch/gun/jump,
  *     HOLD/AIR, etc.) remain untouched from the game's own texture.
@@ -12,9 +13,10 @@
  *
  * Switching controller, keyboard/mouse (button_prompts = auto), PC Settings options (Button prompts / Swap confirm),
  * or editing controllers.ini updates the prompt state key and re-uploads the atlases live on the next frame, with no
- * restart and no modification of guest memory. External RomFS prompt mods have different texture hashes and are left
- * untouched. Also keeps Bayonetta 2's action-prompt ring button table (0x7101464340, Finding 148) and menu
- * confirm/cancel swap state (0x71034fdf54, 0x71018e4810/14, 0x7101537d88) in sync live.
+ * restart and no modification of guest memory. External RomFS prompt mods redraw the buttons and are left untouched;
+ * translation mods that only edit core_sys_btn's text icons (HOLD, AIR) still get the built-in prompts. Also keeps
+ * Bayonetta 2's action-prompt ring button table (0x7101464340, Finding 148) and menu confirm/cancel swap state
+ * (0x71034fdf54, 0x71018e4810/14, 0x7101537d88) in sync live.
  *
  * Optional debug env vars:
  *   MR_PROMPTS=switch|playstation|xbox|keyboard   override controllers.ini button_prompts
@@ -119,6 +121,8 @@ static const CoreLayout k_core_layouts[5] = {
     }},
 };
 
+/* core_cells_hash of every stock core_sys_btn at its own layout: the button art is the same in all 5 packings. */
+#define HASH_CORE_CELLS   0xacad876a1bf6f5c5ULL
 #define HASH_HUD1_MAIN    0x0c3d124be27915f0ULL
 #define HASH_TUTORIAL_BTN 0x5a3a921f4d3d7e80ULL
 
@@ -874,6 +878,17 @@ uint64_t prompts_state_key(void) {
 }
 
 /* ================================================================ Atlas identification */
+/* FNV-1a over the button cells only (deswizzled 256x256 RGBA8), so edits outside them (e.g. HOLD / AIR translated) still match. */
+static uint64_t core_cells_hash(const uint8_t *rgba, const CoreLayout *lay) {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (int s = 0; s < SL_COUNT; s++)
+        for (int y = 0; y < k_core_wh[s][1]; y++) {
+            const uint8_t *p = rgba + ((size_t)(lay->xy[s][1] + y) * 256 + lay->xy[s][0]) * 4;
+            for (int i = 0; i < k_core_wh[s][0] * 4; i++) h = (h ^ p[i]) * 0x100000001B3ULL;
+        }
+    return h;
+}
+
 int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_t data_size, const uint8_t *swizzled) {
     if (!swizzled || levels != 1 || layers != 1) return 0;
     int is_rgba8 = (nvn_format == TEX_FMT_RGBA8 || nvn_format == TEX_FMT_RGBA8_SRGB);
@@ -888,6 +903,21 @@ int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_
                 return k_core_layouts[i].id;
             }
         }
+        /* Not the stock atlas: accept it when every button cell is still the stock one (a translation mod). */
+        TexLayout L;
+        uint8_t *lin = malloc(262144);
+        if (lin && tex_layout(&L, TEX_TARGET_2D, nvn_format, 256, 256, 1, 1, 0, 0, -1, 0) == 0 && L.lvl_size[0] == data_size) {
+            tex_deswizzle_level(&L, 0, swizzled, lin);
+            for (int i = 0; i < 5; i++) {
+                if (core_cells_hash(lin, &k_core_layouts[i]) == HASH_CORE_CELLS) {
+                    if (getenv("MR_PROMPTS_LOG"))
+                        printf("prompts: identified %s by its button cells (modded, hash %016llx)\n", k_core_layouts[i].tag, (unsigned long long)hash);
+                    free(lin);
+                    return k_core_layouts[i].id;
+                }
+            }
+        }
+        free(lin);
     } else if (is_bc3 && w == 512 && h == 1024 && data_size == 524288) {
         uint64_t hash = tex_pack_hash(swizzled, data_size);
         if (hash == HASH_HUD1_MAIN) {
