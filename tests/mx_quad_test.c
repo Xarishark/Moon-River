@@ -59,6 +59,14 @@ int main(void) {
         if (!ok2 && s) puts(s);
         ok = ok && ok2;
     }
+    {   /* [issue 161] mx_quadtest bit 4 (AMD's frozen Polaris / Vega driver): the short stage above runs in order too */
+        mx_quadtest_set(4);
+        char *s = translate(1, code, sizeof code);
+        int ok3 = s && !strstr(s, "subgroupAny") && !strstr(s, "switch (pc)") && strstr(s, "mq_r1 = mx_quad3(r1);");
+        if (!ok3 && s) puts(s);
+        mx_quadtest_set(0);
+        ok = ok && ok3;
+    }
     printf("mx_quad_test: %s\n", ok ? "ok" : "FAILED");
     return !ok;
 }

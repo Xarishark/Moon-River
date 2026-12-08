@@ -1806,6 +1806,17 @@ static void analyze(Mx *e) {
     }
 }
 
+/* [issue 161] AMD's frozen Windows driver for Polaris / Vega (2.0.279) gets the wave loop's quad neighbours (subgroupAny)
+ * wrong along triangle edges: a dotted mesh over characters on an RX 470 in Hotel Luigi (its #131), dashed triangle edges on
+ * an RX 570 in Witch Time. Bit 4: fragment stages with forward jumps only run their blocks in order whatever their length
+ * (no wave loop, snapshots between blocks). The Vulkan back end sets it for that driver (mx_quadtest_set, before any stage
+ * is hashed); MR_VK_QUADTEST=4 forces it, 0 = the usual way. Hotel Luigi's bit 2 (neighbours as floats to first order) is
+ * not taken: Platinum's shaders pass integer masks through SHFL and need mx_quad3's exact halves. Another translation:
+ * part of the stage hash (ssrc_hb) and of the preparation's marker. */
+static int g_quadtest = -1;
+int mx_quadtest(void) { if (g_quadtest < 0) g_quadtest = getenv("MR_VK_QUADTEST") ? atoi(getenv("MR_VK_QUADTEST")) & 4 : 0; return g_quadtest; }
+void mx_quadtest_set(int bits) { if (!getenv("MR_VK_QUADTEST")) g_quadtest = bits & 4; }
+
 /* ---------------------------------------------------------------- whole shader */
 static const char *const k_prelude =
     "#define F(x) uintBitsToFloat(x)\n#define U(x) floatBitsToUint(x)\n"
@@ -1904,7 +1915,7 @@ int mx_translate(const MxIn *in, MxOut *out) {
         if (op == MXOP_SHFL) shfl = 1;
         else if (op == MXOP_VOTE) vote = 1;
     }
-    e->seq = e->any_jump && !e->has_back && (in->stage == MX_VERTEX || (in->stage == MX_FRAGMENT && in->target == 1 && chain >= 16));
+    e->seq = e->any_jump && !e->has_back && (in->stage == MX_VERTEX || (in->stage == MX_FRAGMENT && in->target == 1 && (chain >= 16 || (mx_quadtest() & 4))));      /* [issue 161] bit 4: every such stage in order */
     /* [issue 257] Fragment stages WITH jumps back run in order too (each looped stretch is a for (;;)), including stages
      * with quad SHFLs as long as NO SHFL or VOTE lies inside any loop stretch: the quad snapshots run between top-level
      * blocks (where all four lanes of every quad reconverge, as in issue 107), while the loops themselves run per-lane
