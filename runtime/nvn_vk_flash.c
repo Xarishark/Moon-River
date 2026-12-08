@@ -1,7 +1,7 @@
 /* Track V session 13: the FLASH DETECTOR (included by nvn_vk_draw.c, render thread only). The owner reported "sometimes
  * white flashes on screen" from real play. Every presented frame the window texture is blitted a second time into a
- * 16x9 image, copied into a small host-visible buffer, and read 8 presents later (the command buffer that wrote it has
- * been waited for by then: there are 8 in flight). Cost: one blit of 144 texels and one copy of 576 bytes per frame.
+ * 16x9 image, copied into a small host-visible buffer, and read NSLOT presents later (the command buffer that wrote it has
+ * been waited for by then: there are NSLOT in flight). Cost: one blit of 144 texels and one copy of 576 bytes per frame.
  * A FLASH = 1 to 3 frames whose mean brightness is far above the frame before them AND near white (or more than half
  * of the 144 cells near white), followed by a frame back near the old level. Each one is printed ("nvn_vk_flash:")
  * and appended to <exe>_flash.txt next to the exe (at most 40 a run) with, for the frames around it: draws, passes,
@@ -12,7 +12,7 @@
  * change to a white screen is the game's own; for diagnosis). Default 1. Nothing here changes what is drawn. */
 #define FL_W 16
 #define FL_H 9
-#define FL_RING 8
+#define FL_RING NSLOT
 #define FL_HIST 6
 #define FL_PASSES 48
 typedef struct {
@@ -107,7 +107,7 @@ static void fl_capture(VTex *vt, const int *s4, LONG64 frame, int layout_before)
         VKC(vkBindImageMemory(V.device, g_fl.img, g_fl.imem.mem, g_fl.imem.off));
         for (int i = 0; i < FL_RING; i++) { g_fl.buf[i] = vbuf_new(FL_W * FL_H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &g_fl.bmem[i]); if (g_fl.bmem[i].map) memset(g_fl.bmem[i].map, 0, FL_W * FL_H * 4); }
         g_fl.made = 1;
-        printf("nvn_vk_flash: detector on: a 16x9 copy of every presented frame is read 8 frames later; a white flash of 1-3 frames is reported here and in <exe>_flash.txt (MR_VK_FLASHLOG=0 off, 2 = also jumps that stay)\n");
+        printf("nvn_vk_flash: detector on: a 16x9 copy of every presented frame is read %d frames later; a white flash of 1-3 frames is reported here and in <exe>_flash.txt (MR_VK_FLASHLOG=0 off, 2 = also jumps that stay)\n", FL_RING);
     }
     int k = g_fl.n % FL_RING;
     if (g_fl.ring[k].valid && g_fl.bmem[k].map) fl_analyse(&g_fl.ring[k], (const uint8_t *)g_fl.bmem[k].map);

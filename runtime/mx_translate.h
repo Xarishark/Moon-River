@@ -48,6 +48,7 @@ typedef struct {
     uint16_t image_format[8];        /* OpenGL internal format of the texture bound as image k, 0 = unknown (needed by typeless image loads) */
     int track_writes;                /* storage block "uint mx_wm" at binding wmask_binding gets bit k set when storage buffer k is written */
     unsigned wmask_binding;
+    int no_wave;                     /* [issue 251] compute: the write mask is flushed per lane (no subgroupOr / subgroupElect): the GPU has no basic + arithmetic subgroup ops in compute stages */
     /* V1 (plan\phases\V1_vulkan.md, section 4). target 0 = OpenGL text exactly as before. target 1 = Vulkan GLSL (for glslang):
      * "#version 460", every block and image with "set = 0" (buffers: the binding numbers above) or "set = 1" (images, textures);
      * texture unit u is a named sampler "uniform <type> mx_t<u>_<type>" at set 1, binding tex_base + u (a second sampler type on
