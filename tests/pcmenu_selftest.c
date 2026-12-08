@@ -13,7 +13,8 @@ int nnhid_menu_key(int vk) { (void)vk; return 0; }
 static int g_any_vk;
 int nnhid_menu_any_vk(void) { return g_any_vk; }
 int nvn_front_post_pcmenu(void) { return 1; }
-int nvn_vk_hdr_on(void) { return 0; }
+static int g_hdr_on;
+int nvn_vk_hdr_on(void) { return g_hdr_on; }
 void display_vsync_apply(void) { g_vsync_applied++; }
 int display_window_apply(void) { g_win_applied++; return 1; }
 void display_quit(void) {}
@@ -34,6 +35,9 @@ static const char *g_menu_swap = "off";
 const char *nnpad_menu_swap_setting(void) { return g_menu_swap; }
 int nnpad_menu_swap_set(const char *val) { g_menu_swap = val; return 1; }
 int nnpad_menu_swapped(void) { return !strcmp(g_menu_swap, "on"); }
+static const char *g_deadzone = "0.10";
+const char *nnpad_deadzone_setting(void) { return g_deadzone; }
+int nnpad_deadzone_set(const char *val) { g_deadzone = val; return 1; }
 int nnpad_button_prompts(void) { return 3; }
 int nnpad_prompts_by_letter(void) { return 1; }
 static unsigned char g_bind[16];
@@ -152,6 +156,9 @@ int main(int argc, char **argv) {
     assert(!gfx_options()->surround && gfx_options()->volume == 1.0f);
     assert(gfx_option_set("volume", "150") && gfx_options()->volume == 1.5f && gfx_option_set("volume", "999") && gfx_options()->volume == 2.0f);
     assert(gfx_option_set("volume", "100") && gfx_options()->volume == 1.0f);
+    /* HDR's format and gamma are live too (nvn_vk_draw.c makes a new swapchain for a new format) */
+    assert(gfx_option_set("hdr_format", "scrgb") && gfx_options()->hdr_scrgb == 1 && gfx_option_set("hdr_gamma", "srgb") && gfx_options()->hdr_srgb == 1);
+    assert(gfx_option_set("hdr_format", "hdr10") && gfx_options()->hdr_scrgb == 0 && gfx_option_set("hdr_gamma", "2.2") && gfx_options()->hdr_srgb == 0);
     { int ao = row_of("audio_output"), vo = row_of("volume"); assert(ao >= 0 && row_count(ao) == 2 && k_rows[ao].apply == A_RESTART && vo >= 0 && row_count(vo) == 9 && k_rows[vo].apply == A_LIVE); }
     { int cf = row_of("cutscene_fps"); assert(cf >= 0 && row_count(cf) == 2 && !strcmp(k_rows[cf].val[0], "30") && !strcmp(k_rows[cf].val[1], "60")); }
     spit(ini, "window = windowed\nwidth = 1280\nheight = 720\nvsync = auto\nresolution_scale = 1.5\nanisotropic_filtering = 8\n");      /* LF file */
@@ -217,6 +224,47 @@ int main(int argc, char **argv) {
     panel(dir, "pcmenu_3840x2160", 3840, 2160);
     g_sel = vsr; g_ver++;
     panel(dir, "pcmenu_1920x1080", 1920, 1080);
+    /* page 0's tabs: Graphics and Controls (Quit on both); one row size on every page, and a longer page scrolls */
+    int row_h0;
+    {
+        int bp = row_of("button_prompts"), qr = row_of("quit"), wr = row_of("window");
+        assert(g_sec == 0 && row_on(vsr) && !row_on(bp) && row_on(qr));
+        sec_go(1); g_ver++;
+        assert(g_sec == 1 && g_page == 0 && g_sel == bp && !row_on(vsr) && row_on(qr));
+        int dz = row_of("deadzone");                       /* controllers.ini's [general] deadzone, 0 .. 50 % */
+        assert(dz >= 0 && row_on(dz) && row_count(dz) == 11 && !strcmp(k_rows[dz].val[g_cur[dz]], "0.10"));
+        change(dz, 1, 0); assert(!strcmp(g_deadzone, "0.15") && !row_restart(dz));
+        set_value(dz, 2); assert(!strcmp(g_deadzone, "0.10"));
+        panel(dir, "pcmenu_tab_controls_1280x720", 1280, 720);
+        row_h0 = g_row_h;
+        assert(g_scroll == 0 && !g_bar_n);
+        sec_go(0); assert(g_sec == 0 && g_sel == wr);
+        g_sel = qr; g_ver++;
+        panel(dir, "pcmenu_scroll_1280x720", 1280, 720);
+        assert(g_row_h == row_h0 && g_scroll > 0 && g_row_y[wr] < 0 && g_row_y[qr] >= 0 && g_bar_n > g_vis);
+        g_sel = wr; g_ver++;
+        panel(dir, "pcmenu_1280x720", 1280, 720);
+        assert(g_scroll == 0);
+        /* HDR on: its format, white, peak and gamma rows appear on the Graphics tab, and the list still scrolls to them */
+        int hr = row_of("hdr"), hf = row_of("hdr_format"), hg = row_of("hdr_gamma");
+        assert(hf == hr + 1 && hg >= 0 && row_on(hr) && !row_on(hf) && !row_on(hg));
+        g_hdr_on = 1;
+        assert(row_on(hf) && row_on(row_of("hdr_paper_white")) && row_on(row_of("hdr_peak")) && row_on(hg));
+        g_sel = hg; g_ver++;
+        panel(dir, "pcmenu_hdr_1280x720", 1280, 720);
+        assert(g_row_y[hg] >= 0 && g_row_h == row_h0);
+        change(hf, 1, 0); assert(gfx_options()->hdr_scrgb == 1 && !row_restart(hf));
+        set_value(hf, 0); assert(gfx_options()->hdr_scrgb == 0);
+        Sleep(60);                                         /* the menu's thread sees HDR go off: the chosen row steps back to a shown one */
+        g_hdr_on = 0; Sleep(80);
+        assert(row_on(g_sel) && g_sel == hr);
+        /* scRGB on a driver without it leaves HDR off: the format row stays, the way back to HDR10 */
+        set_value(hf, 1); assert(row_on(hf) && !row_on(hg));
+        g_sel = hf; g_ver++;
+        set_value(hf, 0); assert(!row_on(hf));
+        Sleep(80); assert(g_sel == hr);                     /* HDR10 picked back with HDR still off: the format row hides, the choice steps back to HDR */
+        g_sel = wr; g_ver++;
+    }
     /* Controls subpage: open, cycle Preset, capture a button via pad with swap-on-conflict, return to page 0 */
     {
         int ctr = row_of("controls"), pr = row_of("bind_preset"), dr = row_of("bind_dodge"), jr = row_of("bind_jump");
@@ -243,9 +291,11 @@ int main(int argc, char **argv) {
         assert(g_bind_on && g_bind[RB_ZR] == RB_B && g_bind[RB_B] == RB_ZR);
         g_sel = dr; g_ver++;
         panel(dir, "pcmenu_controls_1280x720", 1280, 720);
+        assert(g_row_h == row_h0);                         /* the same row size as page 0's */
         /* Reset Preset back to Game's setting and return to page 0 */
         set_value(pr, 0); assert(!g_bind_on && g_cur[pr] == 0);
-        page_go(0, 1); assert(g_page == 0 && g_sel == ctr);
+        sec_go(0);
+        page_go(0, 1); assert(g_page == 0 && g_sec == 1 && g_sel == ctr);      /* back from the page: the Controls tab */
     }
     /* Keyboard & Mouse secondary page: open, mouse settings, primary/secondary capture with menu-key preservation, scroll, reset */
     {
@@ -285,7 +335,7 @@ int main(int argc, char **argv) {
         assert(g_tkb[RB_A] == VK_RETURN);
         /* Scroll down to Movement / Camera keys and render screenshot */
         AcquireSRWLockExclusive(&g_lock);
-        g_sel = move_u; g_kb_col = 0; scroll_ensure(PCM_KB_VIS); g_ver++;
+        g_sel = move_u; g_kb_col = 0; scroll_ensure(g_vis); g_ver++;
         ReleaseSRWLockExclusive(&g_lock);
         assert(g_scroll > 0);
         panel(dir, "pcmenu_kb_scroll_1280x720", 1280, 720);
@@ -294,7 +344,7 @@ int main(int argc, char **argv) {
         assert(activate(rsr, 1) == 1 && g_kb_reset_ask == 0 && nnpad_kb_is_default());
         assert(g_tkb[RB_A] == TKB2(VK_RBUTTON, VK_RETURN) && g_tkb[RB_ZR] == VK_LSHIFT && g_mcam == 1 && g_minv == 0 && g_mspin == 1 && fabsf(g_msens - 1.0f) < 0.01f);
         /* Return to Page 0 focuses Keyboard & mouse row */
-        page_go(0, 2); assert(g_page == 0 && g_sel == kbr);
+        page_go(0, 2); assert(g_page == 0 && g_sec == 1 && g_sel == kbr);
     }
     /* closing: every player reads an idle pad until that player has let go (player 2 = a keyboard holding Esc = Plus) */
     InterlockedExchange(&g_open, 0); Sleep(200);           /* the menu's thread ends: what it does at a close */

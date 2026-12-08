@@ -643,12 +643,29 @@ static int vk_short_name(int vk, char *out, size_t cap, int wide) {
     case 0x10: case 0xA0: case 0xA1: snprintf(out, cap, wide ? "SHIFT" : "SHF"); return 0;
     case 0x11: case 0xA2: case 0xA3: snprintf(out, cap, wide ? "CTRL" : "CTL"); return 0;
     case 0x12: case 0xA4: case 0xA5: snprintf(out, cap, "ALT"); return 0;
+    case 0x14: snprintf(out, cap, "CAP"); return 0;
     case 0x1B: snprintf(out, cap, "ESC"); return 0;
     case 0x20: snprintf(out, cap, wide ? "SPACE" : "SPC"); return 0;
+    case 0x21: snprintf(out, cap, "PGU"); return 0;
+    case 0x22: snprintf(out, cap, "PGD"); return 0;
+    case 0x23: snprintf(out, cap, "END"); return 0;
+    case 0x24: snprintf(out, cap, "HOM"); return 0;
     case 0x25: return -10;      /* VK_LEFT */
     case 0x26: return -11;      /* VK_UP */
     case 0x27: return -12;      /* VK_RIGHT */
     case 0x28: return -13;      /* VK_DOWN */
+    case 0x2D: snprintf(out, cap, "INS"); return 0;
+    case 0x2E: snprintf(out, cap, "DEL"); return 0;
+    case 0x6A: snprintf(out, cap, "N*"); return 0;      /* the numpad's operators */
+    case 0x6B: snprintf(out, cap, "N+"); return 0;
+    case 0x6D: snprintf(out, cap, "N-"); return 0;
+    case 0x6E: snprintf(out, cap, "N."); return 0;
+    case 0x6F: snprintf(out, cap, "N/"); return 0;
+    case 0xBB: snprintf(out, cap, "+"); return 0;
+    case 0xBC: snprintf(out, cap, ","); return 0;
+    case 0xBD: snprintf(out, cap, "-"); return 0;
+    case 0xBE: snprintf(out, cap, "."); return 0;
+    case 0xBF: snprintf(out, cap, "/"); return 0;
     default:
         if (vk >= 0x60 && vk <= 0x69) { snprintf(out, cap, "N%d", vk - 0x60); return 0; }
         if (vk >= 0x70 && vk <= 0x7B) { snprintf(out, cap, "F%d", vk - 0x70 + 1); return 0; }

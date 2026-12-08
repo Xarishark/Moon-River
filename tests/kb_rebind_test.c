@@ -63,8 +63,8 @@ int main(void) {
     assert(strstr(txt, "ZR = MOUSE2\r\n") != NULL);
     assert(strstr(txt, "[general]\r\n") != NULL);
     assert(strstr(txt, "[players]\r\n") != NULL);
-    assert(strstr(txt, "ZL = F\r\n; lock-on\r\n") != NULL);
-    assert(strstr(txt, "R = Q, MOUSE4\r\n; weapon set\r\n") != NULL);
+    assert(strstr(txt, "; lock-on\r\nZL = F\r\n") != NULL);      /* each button's comment above its binding */
+    assert(strstr(txt, "; weapon set\r\nR = Q, MOUSE4\r\n") != NULL);
     assert(strstr(txt, "; kick; confirm in menus\r\n") != NULL);
     free(txt);
 
@@ -126,6 +126,18 @@ int main(void) {
     const char *p_dev = strstr(txt, "[device 1234]\n");
     assert(p_kb && p_a && p_ms && p_dev && p_kb < p_a && p_a < p_dev && p_kb < p_ms && p_ms < p_dev);
     free(txt);
+
+    /* 8b. A UTF-8 BOM before the first [section] (Windows Notepad): the writer still finds the section */
+    spit(ini, "\xEF\xBB\xBF[keyboard]\nX = MOUSE1\n");
+    assert(nnpad_mouse_sens_set("2.0") == 1);
+    txt = slurp(ini);
+    assert(!strcmp(txt, "\xEF\xBB\xBF[keyboard]\nX = MOUSE1\nmouse_sensitivity = 2.0\n"));
+    free(txt);
+
+    /* 9. Key names: the numpad's operators and the main keyboard's =/+ and - keys */
+    assert(nnpad_key_vk("+") == 0xBB && nnpad_key_vk("PLUS") == 0xBB && nnpad_key_vk("EQUALS") == 0xBB && nnpad_key_vk("MINUS") == 0xBD);
+    assert(nnpad_key_vk("NUMPLUS") == 0x6B && nnpad_key_vk("NUM-") == 0x6D && nnpad_key_vk("KP_MINUS") == 0x6D && nnpad_key_vk("NUMMUL") == 0x6A &&
+           nnpad_key_vk("NUMDIV") == 0x6F && nnpad_key_vk("NUMDOT") == 0x6E && nnpad_key_vk("NUMPAD4") == 0x64 && nnpad_key_vk("NUM4") == 0x64 && nnpad_key_vk("NUM12") == 0);
 
     remove(ini);
     printf("kb_rebind_test: ALL PASSED\n");
