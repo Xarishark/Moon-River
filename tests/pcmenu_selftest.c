@@ -88,7 +88,7 @@ uint32_t nnhid_menu_pad(void) { return g_pad; }
 int display_mouse_pixels(int *x, int *y) { *x = *y = -1; return 0; }
 SHORT GetAsyncKeyState(int vk) { (void)vk; return 0; }
 
-static char *slurp(const char *path) { FILE *f = fopen(path, "rb"); static char b[16384]; size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; return strdup(b); }
+static char *slurp(const char *path) { FILE *f = fopen(path, "rb"); fseek(f, 0, SEEK_END); long z = ftell(f); fseek(f, 0, SEEK_SET); char *b = malloc((size_t)z + 1); size_t n = fread(b, 1, (size_t)z, f); fclose(f); b[n] = 0; return b; }      /* whole: graphics.ini is past 16 KB */
 static void spit(const char *path, const char *s) { FILE *f = fopen(path, "wb"); fputs(s, f); fclose(f); }
 static void save_bmp(const char *path, const uint8_t *px, int w, int h) {
     FILE *f = fopen(path, "wb");
@@ -204,10 +204,11 @@ int main(int argc, char **argv) {
     /* upscaler, sharpness, frame_generation, frame_time_overlay, language, frame_rate */
     int ur = row_of("upscaler"), sr = row_of("sharpness"), fgr = row_of("frame_generation"), fgt = row_of("frame_generator"), fgh = row_of("frame_generation_hud");
     int po = row_of("frame_time_overlay"), lr = row_of("language"), fr = row_of("frame_rate");
-    assert(ur >= 0 && row_count(ur) == 16 && sr >= 0 && fgr >= 0 && fgt >= 0 && fgh >= 0 && po >= 0 && lr >= 0 && row_count(lr) == 15 && fr >= 0 && row_count(fr) == 8);
+    assert(ur >= 0 && row_count(ur) == 21 && sr >= 0 && fgr >= 0 && fgt >= 0 && fgh >= 0 && po >= 0 && lr >= 0 && row_count(lr) == 15 && fr >= 0 && row_count(fr) == 8);
     change(ur, 1, 0); assert(gfx_options()->upscaler == 1 && row_restart(ur));
     set_value(ur, 6); assert(gfx_options()->upscaler == 6);
     set_value(ur, 11); assert(gfx_options()->upscaler == 11);
+    set_value(ur, 20); assert(gfx_options()->upscaler == 20 && !strcmp(val_name(ur), "XeSS Ultra Performance"));      /* XeSS: the last of the 21 values */
     set_value(ur, 0); assert(gfx_options()->upscaler == 0);
     change(sr, 1, 0); assert(fabsf(gfx_options()->sharpness - 0.2f) < 1e-5f && !row_restart(sr));
     set_value(sr, 0); assert(gfx_options()->sharpness == 0.0f);
@@ -362,7 +363,7 @@ int main(int argc, char **argv) {
         assert(pcmenu_kind() == 0 && !pcmenu_panel_size(1280, 720, r, &g1));
         assert(gfx_option_set("frame_time_overlay", "on") && gfx_options()->overlay == 1);
         assert(pcmenu_kind() == 0);                        /* still 0 until display.c reports the first second */
-        pcmenu_perf(60, 16.67);
+        pcmenu_perf(60, 16.67, 0);
         assert(pcmenu_kind() == 2);
         assert(pcmenu_panel_size(1280, 720, r, &g1) == 2);
         assert(r[0] > 0 && r[1] > 0 && r[2] > 0 && r[3] > 0 && r[0] + r[2] <= 1280 && r[1] + r[3] <= 720);
@@ -379,7 +380,7 @@ int main(int argc, char **argv) {
         assert(px[((size_t)2 * r[2] + 1) * 4 + 0] == C_SKY0.b && px[((size_t)2 * r[2] + 1) * 4 + 1] == C_SKY0.g && px[((size_t)2 * r[2] + 1) * 4 + 2] == C_SKY0.r);
         /* poison g_px and redraw with updated text: no uninitialized/previous-frame bleed */
         memset(g_px, 0xAA, (size_t)g_pw * g_ph * 4);
-        pcmenu_perf(59, 16.95);
+        pcmenu_perf(59, 16.95, 0);
         assert(pcmenu_panel_size(1280, 720, r2, &g2) == 2 && g2 != g1);
         uint8_t *px2 = malloc((size_t)r2[2] * r2[3] * 4);
         assert(px2 != NULL);
@@ -389,6 +390,7 @@ int main(int argc, char **argv) {
         /* resize repositions to top-right of new window size and bumps gen */
         assert(pcmenu_panel_size(1920, 1080, r2, &g3) == 2 && g3 != g2 && r2[0] > r[0] && r2[0] + r2[2] <= 1920);
         free(px); free(px2);
+        pcmenu_perf(59, 16.67, 60); assert(!strcmp(g_perf, "119(59) fps  16.7 ms"));      /* frame generation: on screen (the game's own) */
         assert(gfx_option_set("frame_time_overlay", "off") && gfx_options()->overlay == 0);
         assert(pcmenu_kind() == 0 && !pcmenu_panel_size(1920, 1080, r2, &g3));
     }

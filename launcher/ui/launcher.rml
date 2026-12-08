@@ -235,11 +235,11 @@
 			<p>The in-game PC Settings panel (F1, or Start + Select) has these too.</p>
 			<p data-if="tab == 0">The window, the display, language and frame rate.</p>
 			<p data-if="tab == 1">What the game draws and how sharply.</p>
-			<p data-if="tab == 2">FSR 3.1, DLSS, FSR 4, sharpness and frame generation.</p>
+			<p data-if="tab == 2">FSR 3.1, DLSS, FSR 4, XeSS, sharpness and frame generation.</p>
 			<p data-if="tab == 3">Prompts and menu buttons. Controller and keyboard &amp; mouse bindings are in the game's own panel.</p>
 			<p class="small" data-if="tab == 1 &amp;&amp; tex_note != ''">{{ tex_note }}</p>
 			<p class="small" data-if="tab == 2 &amp;&amp; vendor_why != ''">{{ vendor_why }}</p>
-			<p class="small" data-if="tab == 2 &amp;&amp; (get_dlss || get_fsr4)"><span data-if="get_dlss">Get DLSS accepts the NVIDIA RTX SDKs license (github.com/NVIDIA/DLSS) and downloads NVIDIA's files. </span><span data-if="get_fsr4">Get FSR 4 accepts the AMD FSR SDK license (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and downloads AMD's files. </span>They stay in this folder: never share it with them.</p>
+			<p class="small" data-if="tab == 2 &amp;&amp; (get_dlss || get_fsr4 || get_xess)"><span data-if="get_dlss">Get DLSS accepts the NVIDIA RTX SDKs license (github.com/NVIDIA/DLSS) and downloads NVIDIA's files. </span><span data-if="get_fsr4">Get FSR 4 accepts the AMD FSR SDK license (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and downloads AMD's files. </span><span data-if="get_xess">Get XeSS accepts the Intel Simplified Software License (github.com/intel/xess) and downloads Intel's file. </span>They stay in this folder: never share it with them.</p>
 		</div>
 		<div class="col settings-col">
 			<div class="rows">
@@ -273,6 +273,7 @@
 					<div class="v sc">
 						<div class="btn small-btn side" data-if="get_dlss" data-event-click="get_dlss()"><span>Get DLSS</span></div>
 						<div class="btn small-btn side" data-if="get_fsr4" data-event-click="get_fsr4()"><span>Get FSR 4</span></div>
+						<div class="btn small-btn side" data-if="get_xess" data-event-click="get_xess()"><span>Get XeSS</span></div>
 					</div>
 				</div>
 				<div class="rw tex" data-if="tab == 0">

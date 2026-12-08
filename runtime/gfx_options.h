@@ -33,7 +33,7 @@ typedef struct {
                              * RECOMPS_ASPECT (game_shim_eh.c, r2_imports.c, nvn_vk_draw.c rs_xstretch), which wins when set */
     int hud_centre;         /* [moonriver] hud_area = screen (0: wider than 16:9 the HUD's corners go to the screen's edges) | 16:9 (1: kept in the middle);
                              * handed on as RECOMPS_HUD_CENTRE=1 (game_shim_eh.c h_ui_element) */
-    int upscaler;           /* [moonriver] issue 118: upscaler = off (0) | fsr3..fsr3_ultra_performance (1..5) | dlaa..dlss_ultra_performance (6..10) | fsr4..fsr4_ultra_performance (11..15); env MR_UPSCALER wins */
+    int upscaler;           /* [moonriver] issue 118: upscaler = off (0) | fsr3..fsr3_ultra_performance (1..5) | dlaa..dlss_ultra_performance (6..10) | fsr4..fsr4_ultra_performance (11..15) | xess..xess_ultra_performance (16..20); env MR_UPSCALER wins */
     float sharpness;        /* [moonriver] sharpness = 0 .. 100 in the file, 0 .. 1 here; 0 = off. RCAS sharpening after the upscaler (nvn_vk_fsr.c); env MR_SHARPNESS wins */
     int frame_gen_no_hud;   /* [moonriver] frame_generation_hud = on | off: off = generator is not given the picture without the HUD (nvn_vk_fg.c fg_draw) */
     int frame_gen_on, frame_gen_kind;      /* [moonriver] the file's frame_generation = off | on and frame_generator = fsr (1) | dlss (2) */

@@ -191,13 +191,20 @@ static const char *const k_default_ini =
 ";   accept AMD's licence (Settings > Upscaling > Get FSR 4; RecompLauncher: the AMD FSR 4 tick), or put your own copies\r\n"
 ";   there (FSR SDK 2.4.0 or newer, or a Vulkan game that has FSR 4; the driver's amdxcffx64.dll is for DirectX 12 and\r\n"
 ";   does not work). Without them, or on another GPU, the FSR 3.1 mode of the same name runs instead.\r\n"
+"; upscaler = ... | xess | xess_quality | xess_balanced | xess_performance | xess_ultra_performance      (experimental)\r\n"
+";   Intel XeSS Super Resolution in FSR 3.1's place at the same scales (xess: at the internal resolution). Windows; best\r\n"
+";   on Intel Arc, slower and softer on other GPUs. It needs libxess.dll beside moon-river-launcher.exe, which is not\r\n"
+";   shipped here: the launcher downloads it from Intel's GitHub once you accept Intel's licence (Settings > Upscaling >\r\n"
+";   Get XeSS; RecompLauncher: the Intel XeSS tick), or put your own copy there (the XeSS SDK's bin/libxess.dll, 2.0 or\r\n"
+";   newer, or one from a game that has XeSS). Without it, or where XeSS cannot run, the FSR 3.1 mode of the same name\r\n"
+";   runs instead.\r\n"
 ";   Applies when the PC settings panel closes.\r\n"
 "upscaler = off\r\n"
 "\r\n"
 "; sharpness = 0 .. 100      (with an upscaler mode above)\r\n"
-";   0: the picture as the upscaler gives it. Above 0 it is sharpened after the upscaler, FSR 3.1, DLSS or FSR 4 alike\r\n"
-";   (AMD's RCAS filter): 100 is the strongest. High values can show bright outlines and more noise. Applies while the\r\n"
-";   game runs.\r\n"
+";   0: the picture as the upscaler gives it. Above 0 it is sharpened after the upscaler, FSR 3.1, DLSS, FSR 4 or XeSS\r\n"
+";   alike (AMD's RCAS filter): 100 is the strongest. High values can show bright outlines and more noise. Applies while\r\n"
+";   the game runs.\r\n"
 "sharpness = 0\r\n"
 "\r\n"
 "; frame_generation = off | on      (Vulkan, Windows; experimental)\r\n"
@@ -205,6 +212,8 @@ static const char *const k_default_ini =
 ";   It needs an upscaler mode above (any but off: that is where the motion vectors come from), its files beside\r\n"
 ";   moon-river-launcher.exe (below), and a display that shows twice the game's frame rate (120 Hz for 60 fps) or\r\n"
 ";   vsync = off.\r\n"
+";   With a present mode that waits for the display (vsync = on; auto, display, clock and mailbox on a GPU without mailbox)\r\n"
+";   and a display of 120 Hz or more, a frame_rate above half the refresh is held at half the refresh (two pictures each).\r\n"
 ";   Menus, movies and anything without a 3D scene are shown as they are. It adds about half a frame of delay, and the\r\n"
 ";   HUD can smear on generated pictures. Where it cannot run the game is shown as before and the log says why.\r\n"
 ";   Applies while the game runs.\r\n"
@@ -292,11 +301,12 @@ static void opt_path(char *out) {
     snprintf(tmp, sizeof tmp, "%s\\..\\config\\graphics.ini", exe);
     if (!_fullpath(out, tmp, MAX_PATH)) snprintf(out, MAX_PATH, "%s", tmp);
 }
-static const char *const k_upscaler[16] = {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance",
+static const char *const k_upscaler[21] = {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance",
                                     "dlaa", "dlss_quality", "dlss_balanced", "dlss_performance", "dlss_ultra_performance",      /* 6 .. 10 (nvn_vk_dlss.c) */
-                                    "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance"};      /* 11 .. 15 (nvn_vk_fsr4.c) */
+                                    "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance",      /* 11 .. 15 (nvn_vk_fsr4.c) */
+                                    "xess", "xess_quality", "xess_balanced", "xess_performance", "xess_ultra_performance"};      /* 16 .. 20 (nvn_vk_xess.c) */
 static int upscaler_of(const char *v) {      /* [moonriver] issue 118: GfxOptions.upscaler; an unknown value is off */
-    for (int i = 1; i < 16; i++) if (!_stricmp(v, k_upscaler[i])) return i;
+    for (int i = 1; i < 21; i++) if (!_stricmp(v, k_upscaler[i])) return i;
     return 0;
 }
 static int framegen_of(const char *v) { return !_stricmp(v, "fsr") ? 1 : !_stricmp(v, "dlss") ? 2 : !_stricmp(v, "test") ? 3 : 0; }      /* [moonriver] GfxOptions.frame_gen (test: MR_FRAMEGEN only) */
