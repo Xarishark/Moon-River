@@ -61,6 +61,8 @@ static struct {
     VkPhysicalDeviceDriverProperties drv;
     VkPhysicalDeviceMemoryProperties mp;
 } D;
+static uint32_t g_ckn;                             /* ckpt, below: read at a submission */
+static int g_ck_rec;                               /* MR_VK_CHECKPOINTS on any driver: records + ckpt_stuck (2 = self-test) */
 static int g_ck_on;                                /* [issue 26] MR_VK_CHECKPOINTS (ckpt, after nvn_vk_m4.c) */
 static void vkd_fail(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); printf("nvn_vk: FATAL: "); vprintf(fmt, ap); printf("\n"); va_end(ap); fflush(stdout); ExitProcess(6);
@@ -140,11 +142,12 @@ static void vkd_device_info(VkDeviceCreateInfo *di, const VkExtensionProperties 
     if (D.ext_gpl && vk_gpl_mode() && !D.use_rp && eds3_want) { D.exts[D.next++] = "VK_KHR_pipeline_library"; EXT(has_gpl, "VK_EXT_graphics_pipeline_library", gpl, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT) }
     EXT(has_fault, "VK_EXT_device_fault", fault, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT)      /* [issue 140] a lost device says what faulted (fault_dump) */
 #undef EXT
-    {   /* [issue 26] MR_VK_CHECKPOINTS=1: NVIDIA's diagnostic checkpoints (ckpt) */
+    {   /* [issue 26] MR_VK_CHECKPOINTS=1: draw / dispatch records on any driver (ckpt, ckpt_stuck); NVIDIA's diagnostic checkpoints where the driver has them */
         const char *e = getenv("MR_VK_CHECKPOINTS");
-        g_ck_on = e && atoi(e) && has_name(dext, ndext, "VK_NV_device_diagnostic_checkpoints");
+        g_ck_rec = e ? atoi(e) : 0;
+        g_ck_on = g_ck_rec && has_name(dext, ndext, "VK_NV_device_diagnostic_checkpoints");
         if (g_ck_on) D.exts[D.next++] = "VK_NV_device_diagnostic_checkpoints";
-        if (e && atoi(e)) printf("nvn_vk: MR_VK_CHECKPOINTS=1: %s\n", g_ck_on ? "a checkpoint before every draw and dispatch (VK_NV_device_diagnostic_checkpoints); a lost device prints the last ones the GPU passed" : "the driver has no VK_NV_device_diagnostic_checkpoints: off");
+        if (e && atoi(e)) printf("nvn_vk: MR_VK_CHECKPOINTS=1: %s\n", g_ck_on ? "a checkpoint before every draw and dispatch (VK_NV_device_diagnostic_checkpoints); a lost device prints the last ones the GPU passed" : "the driver has no VK_NV_device_diagnostic_checkpoints: records only; a wait for the GPU of over 0.5 s prints the submissions in flight and the draws of the first unfinished one (\"nvn_vk_stuck:\"; MR_VK_SPLIT=1 makes about one submission per pass)");
     }
     dlss_device_exts(dext, ndext);                 /* [moonriver] issue 190 (nvn_vk_dlss.c) */
     tail = fsr4_device_exts(dext, ndext, tail);    /* [moonriver] FSR 4 (nvn_vk_fsr4.c) */
@@ -361,6 +364,7 @@ static VkBuffer vbuf_new(uint64_t size, VkFlags usage, VMem *mem) {
 typedef struct {
     VkCommandBuffer cmd, up; VkFence fence;         /* up: finding 140, copies submitted before cmd */
     VkDescriptorPool pool[16]; int npool, ipool, pending, up_rec, up_ovl; uint64_t serial; LONG64 ts_frame;
+    uint32_t ck0, ck1;                              /* MR_VK_CHECKPOINTS: its records are the markers ck0 + 1 .. ck1 */
     VkDescriptorPool buf_pool[BUFSET_PAGES]; VkDescriptorSet buf_set[BUFSET_PAGES * BUFSET_PAGE];
     unsigned buf_used, buf_count; int buf_full;
 } Slot;
@@ -586,23 +590,26 @@ int nvn_vk_cutc_live(void) {
     return !alt || ((g_cur_frame - 1) / 300) % 2 == 0;
 }
 /* Round 16 (P3 section 15), all test / switch code:
- * MR_VK_PASSTIME=1 (with MR_VK_GPUTIME=1): a timestamp at the start of every pass (and of every run of compute
- *   dispatches, and of the present blit); the time to the next mark of the same command buffer is that segment's GPU time.
- *   Summed per kind of pass over the frames with fighters: "nvn_vk_pass:" lines at exit.
+ * MR_VK_PASSTIME=1 (with MR_VK_GPUTIME=1): a timestamp at the start of every pass (and of every compute dispatch, and of
+ *   the present blit); the time to the next mark of the same command buffer is that segment's GPU time. Summed per kind of
+ *   pass (a kind per compute program) over the frames with fighters, with the longest segment and the part in command
+ *   buffers over PT_HEAVY_MS: "nvn_vk_pass:" lines at exit.
  * MR_VK_SPLIT=<n>: the command buffer is given to the GPU at the first pass change after n draws instead of once per
  *   batch (the whole frame), so the GPU works on the frame's first passes while the render thread still records the rest.
  *   0 = one submission per batch as before.
  * "nvn_vk_timeline:" line (every 300 frames, frames with fighters): when, after the start of the batch replay, the first
  *   and the last submission of the frame were made, when the present job began, and the game's waits for a fence. */
-#define PT_MAX 96
-#define PT_KINDS 64
+#define PT_MAX 240                             /* a mark per compute dispatch: 96 would fill up and charge the rest of the buffer to the last mark */
+#define PT_KINDS 128
+#define PT_HEAVY_MS 8.0                        /* Witch Time #345: a command buffer longer than this is counted a second time, apart: a heavy effect of a second is lost in the run's average */
 typedef struct { int w, h, ncol, cf, depth, win, what; } PtKind;      /* what: 0 pass, 1 compute dispatches, 2 present blit */
 static int g_pt_on = -1, g_pt_nkind, g_split = -1;
 static int g_split_dense, g_hostcount, g_count_kick;
 static LONG64 g_count_empty, g_count_direct, g_count_frame_empty;
 static VkQueryPool g_pt_pool;
 static PtKind g_pt_kind[PT_KINDS];
-static double g_pt_ns[PT_KINDS];
+static double g_pt_ns[PT_KINDS], g_pt_hns[PT_KINDS], g_pt_maxns[PT_KINDS];      /* hns: the part in heavy command buffers; maxns: the longest segment */
+static LONG64 g_pt_hbuf;
 static LONG64 g_pt_cnt[PT_KINDS], g_pt_draws[PT_KINDS], g_pt_frames, g_cmd_draws, g_splits;
 static struct { int n, fight, last_what; uint8_t kind[PT_MAX]; LONG64 d0; } g_pt_slot[NSLOT];
 /* Round 16, the owner's "something in our shaders": every frame with fighters in which a pipeline (a program pair in a
@@ -614,11 +621,23 @@ static LONG64 g_fu_frames, g_fu_total, g_fu_linked, g_fu_made, g_fu_newsig, g_fu
 #define VK_SPLIT_DEFAULT 0
 static LONG64 g_tl_t0, g_tl_first, g_tl_last, g_tl_sum[8], g_tl_n;      /* sums: 0 first submission, 1 last submission, 2 present job, 3 fence waits (count), 4 fence wait ticks, 5 end of a fence wait after the batch start */
 void nvn_front_done_moved(void);                   /* nvn_gl.c (finding 138): R.done moved, a game thread may wait for it */
+/* MR_VK_CHECKPOINTS=1 on a driver without NVIDIA's checkpoints or VK_EXT_device_fault (Intel: the GPU hangs, Windows
+ * resets it 2 s later and nothing says where): a wait that lasts over 0.5 s reports, while the device still answers,
+ * which submissions are finished and the draws of the first that is not (ckpt_stuck). =2 is the self-test: no 0.5 s. */
+static void ckpt_stuck(void);
+static VkResult ck_wait(Slot *s, uint64_t ns) {
+    uint64_t first = g_ck_rec > 1 ? 0 : 500000000ull;
+    if (!g_ck_rec || ns <= first) return vkWaitForFences(V.device, 1, &s->fence, VK_TRUE, ns);
+    VkResult r = vkWaitForFences(V.device, 1, &s->fence, VK_TRUE, first);
+    if (r != VK_TIMEOUT) return r;
+    ckpt_stuck();
+    return vkWaitForFences(V.device, 1, &s->fence, VK_TRUE, ns - first);
+}
 static void slot_wait(Slot *s) {
     if (!s->pending) return;
     for (int i = 0; i < NSLOT; i++) if (R.slot[i].pending && R.slot[i].serial < s->serial) slot_wait(&R.slot[i]);   /* [Recomps#1] in submission order (oq_land) */
     LONG64 t0 = tk();
-    VkResult r = vkWaitForFences(V.device, 1, &s->fence, VK_TRUE, 20000000000ull);
+    VkResult r = ck_wait(s, 20000000000ull);
     g_tm[0] += tk() - t0;
     if (r != VK_SUCCESS) { if (r == VK_ERROR_DEVICE_LOST) fault_dump(); ckpt_dump(); vkd_fail(r == VK_TIMEOUT ? "a submitted command buffer did not finish within 20 s (%s): the GPU is stuck" : "the wait for a submitted command buffer ended with %s (no 20 s passed): the GPU hung or faulted and the driver or the system reset it", vk_result_name(r)); }      /* [issue 163] a lost device ends the wait at once: "within 20 s" was read as a 20 s wait */
     VKC(vkResetFences(V.device, 1, &s->fence));
@@ -629,11 +648,19 @@ static void slot_wait(Slot *s) {
         if (g_pt_on > 0 && g_pt_slot[si].n) {      /* MR_VK_PASSTIME: the segments of this command buffer */
             static uint64_t pt[PT_MAX];
             int n = g_pt_slot[si].n;
-            if (ts[1] && vkGetQueryPoolResults(V.device, g_pt_pool, (uint32_t)si * PT_MAX, (uint32_t)n, sizeof pt[0] * (size_t)n, pt, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && g_pt_slot[si].fight)
+            int heavy = ts[1] >= ts[0] && (double)(ts[1] - ts[0]) * (double)V.props.limits.timestampPeriod > PT_HEAVY_MS * 1e6;
+            if (ts[1] && vkGetQueryPoolResults(V.device, g_pt_pool, (uint32_t)si * PT_MAX, (uint32_t)n, sizeof pt[0] * (size_t)n, pt, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && g_pt_slot[si].fight) {
+                g_pt_hbuf += heavy;
                 for (int i = 0; i < n; i++) {
                     uint64_t end = i + 1 < n ? pt[i + 1] : ts[1];
-                    if (end >= pt[i]) { g_pt_ns[g_pt_slot[si].kind[i]] += (double)(end - pt[i]) * (double)V.props.limits.timestampPeriod; g_pt_cnt[g_pt_slot[si].kind[i]]++; }
+                    if (end >= pt[i]) {
+                        double ns = (double)(end - pt[i]) * (double)V.props.limits.timestampPeriod; int kk = g_pt_slot[si].kind[i];
+                        g_pt_ns[kk] += ns; g_pt_cnt[kk]++;
+                        if (heavy) g_pt_hns[kk] += ns;
+                        if (ns > g_pt_maxns[kk]) g_pt_maxns[kk] = ns;
+                    }
                 }
+            }
             g_pt_slot[si].n = 0;
         }
     }
@@ -758,6 +785,7 @@ static uint64_t cmd_submit(VkSemaphore wait, VkSemaphore signal) {
     sb.commandBufferCount = ncb; sb.pCommandBuffers = cbs;
     VKC(vkQueueSubmit(V.queue, 1, &sb, s->fence));
     s->pending = 1; s->serial = ++R.serial;
+    { static uint32_t sub; s->ck0 = sub; s->ck1 = sub = g_ckn; }      /* MR_VK_CHECKPOINTS: this submission's records */
     R.recording = 0; R.cmd = NULL; R.flushes++;
     return R.serial;
 }
@@ -1880,11 +1908,11 @@ typedef struct { long long frame; uint32_t draw; uint8_t kind; uint64_t hb[3]; }
 static CkRec g_ck[CK_N];
 static uint32_t g_ckn;                             /* records made; marker = 1 + the record's number */
 static void ckpt(int kind, const VStage *a, const VStage *b, const VStage *c) {
-    if (!g_ck_on || !vkCmdSetCheckpointNV_ || !R.cmd) return;
+    if (!g_ck_rec || !R.cmd) return;
     uint32_t i = g_ckn++ % CK_N;
     g_ck[i].frame = nvn_front_frame_next(); g_ck[i].draw = (uint32_t)R.frame_draws; g_ck[i].kind = (uint8_t)kind;
     g_ck[i].hb[0] = a ? a->hb : 0; g_ck[i].hb[1] = b ? b->hb : 0; g_ck[i].hb[2] = c ? c->hb : 0;
-    vkCmdSetCheckpointNV_(R.cmd, (void *)(uintptr_t)g_ckn);
+    if (vkCmdSetCheckpointNV_) vkCmdSetCheckpointNV_(R.cmd, (void *)(uintptr_t)g_ckn);
 }
 static void ckpt_print(const char *what, uint32_t m) {
     if (!m || m > g_ckn || g_ckn - m >= CK_N) { printf("  %s: marker %u (no record)\n", what, m); return; }
@@ -1892,6 +1920,27 @@ static void ckpt_print(const char *what, uint32_t m) {
     printf("  %s: marker %u of %u: frame %lld, draw %u of the frame, %s, stages hb %016llx %016llx %016llx\n", what, m, g_ckn, k->frame, k->draw,
            k->kind == 3 ? "before an FSR pass (stages hb = the pass: 0 motion vectors, 1 prepare inputs, 2 luma pyramid, 3 shading change pyramid, 4 shading change, 5 reactivity, 6 luma instability, 7 accumulate, then its blit)" :
            k->kind == 2 ? "END of that draw or dispatch" : k->kind ? "before a compute dispatch" : k->hb[2] ? "before a draw (vertex, fragment, tessellation evaluation)" : "before a draw (vertex, fragment)", (unsigned long long)k->hb[0], (unsigned long long)k->hb[1], (unsigned long long)k->hb[2]);
+}
+static void ckpt_stuck(void) {
+    static uint64_t told; static int tests;
+    const Slot *stuck = NULL;
+    uint64_t prev = 0;
+    for (;;) {                                      /* in submission order: the GPU works through them one after the other */
+        const Slot *s = NULL;
+        for (int i = 0; i < NSLOT; i++) if (R.slot[i].pending && R.slot[i].serial > prev && (!s || R.slot[i].serial < s->serial)) s = &R.slot[i];
+        if (!s) break;
+        prev = s->serial;
+        VkResult r = vkGetFenceStatus(V.device, s->fence);
+        if (r == VK_SUCCESS) continue;
+        if (!stuck) { if (s->serial == told || (g_ck_rec > 1 && tests++ >= 2)) return; stuck = s; told = s->serial; printf("nvn_vk_stuck: a wait for the GPU lasts over %s; submissions in flight that are not finished, the oldest first (the GPU is in the first one):\n", g_ck_rec > 1 ? "0 s (MR_VK_CHECKPOINTS=2: self-test, the GPU is fine)" : "0.5 s"); }
+        printf("  submission %llu: %s, %u draw / dispatch records (markers %u..%u)\n", (unsigned long long)s->serial, r == VK_NOT_READY ? "NOT finished" : vk_result_name(r), (s->ck1 - s->ck0 + 1) / 2, s->ck0 + 1, s->ck1);
+    }
+    if (!stuck) return;
+    uint32_t n = 0;
+    for (uint32_t m = stuck->ck0 + 1; m - 1 != stuck->ck1 && n < 400; m++)
+        if (g_ckn - m >= CK_N || g_ck[(m - 1) % CK_N].kind != 2) { ckpt_print("in the first unfinished submission", m); n++; }
+    if (n == 400) printf("  (400 lines shown; MR_VK_SPLIT=1 makes about one submission per pass)\n");
+    fflush(stdout);
 }
 static void ckpt_dump(void) {
     if (!g_ck_on || !vkGetQueueCheckpointDataNV_) return;
@@ -4571,6 +4620,8 @@ static void compute_pipe_make(VStage *v) {         /* any thread */
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; ci.stage.module = v->mod; ci.stage.pName = "main"; ci.layout = v->cl;
         VkPipeline cp = NULL;
+        /* an Intel driver faults in here on one stage (Witch Time issue 368): the last of these lines before a HOST EXCEPTION names it */
+        printf("nvn_vk: compute stage %u (variant %016llx, %d bytes): pipeline asked of the driver\n", v->id, (unsigned long long)v->h, v->code_len); fflush(stdout);
         VkResult r = vkCreateComputePipelines(V.device, g_pcache, 1, &ci, NULL, &cp);
         if (r != VK_SUCCESS) vkd_fail("vkCreateComputePipelines (compute stage %u): %s", v->id, vk_result_name(r));
         v->cp = cp;
@@ -4624,7 +4675,7 @@ static void compute_dispatch_run(Prog *p, Stage *st, VStage *v, uint32_t gx, uin
         for (unsigned k = 0; k < 16; k++) if (v->ssbos >> k & 1) drawlog_ssbo("cs", (int)k, R.ssbo[5][k], (int)(v->ssbo_w >> k & 1));
     }
     cmd_begin();
-    if (g_pt_on > 0 && g_pt_slot[R.cur].last_what != 1) pt_mark(0, 0, 0, 0, 0, 0, 1);
+    if (g_pt_on > 0) pt_mark(p->serial, 0, 0, 0, 0, 0, 1);      /* Witch Time #345: every dispatch a segment, a kind per program: one program can be the whole cost of a burst */
     static VkWriteDescriptorSet w[80];
     static VkDescriptorBufferInfo bi[40];
     static VkDescriptorImageInfo ii[64];
@@ -4787,8 +4838,13 @@ static int draw_prepare(unsigned prim) {
     if (!R.have_targets && !R.render_off) { R.null_w = (int)(R.viewport[0] + R.viewport[2] + 0.5f); R.null_h = (int)(R.viewport[1] + R.viewport[3] + 0.5f); }
     if ((!R.have_targets && (R.null_w <= 0 || R.null_h <= 0)) || R.render_off) { if (drawlog_on()) printf("DLS f%lld skipped: %s (vs #%d fs #%d, viewport %g,%g %gx%g)\n", nvn_front_frame_next(), R.render_off ? "rendering switched off (SetRenderEnable)" : "no render targets", R.prog[0] ? R.prog[0]->serial : -1, R.prog[1] ? R.prog[1]->serial : -1, (double)R.viewport[0], (double)R.viewport[1], (double)R.viewport[2], (double)R.viewport[3]); return 0; }      /* [moonriver] TEST ONLY log */
     int tess = R.prog[3] || R.prog[4];             /* [moonriver] NVN primitive 14 = patches, with a control and an evaluation stage */
+    if (tess && prim == 4 && R.patch == 3) prim = 14;  /* triangles with patch size 3 and both tessellation stages: the same vertices as 3-vertex patches (Hotel Luigi #126) */
     if (tess ? prim != 14 || !R.prog[3] || !R.prog[4] || !R.patch || R.patch > V.props.limits.maxTessellationPatchSize : prim > 6 || topo[prim] < 0) {
-        static char msg[96]; snprintf(msg, sizeof msg, "a draw with NVN primitive type %u%s", prim, tess ? " and a tessellation stage (without the other one, or not patches)" : ""); nvn_vk_missing(msg); return 0; }
+        static char msg[192];
+        if (tess) snprintf(msg, sizeof msg, "a draw with NVN primitive type %u and a tessellation stage (without the other one, or not patches): programs #%d / #%d / #%d (vertex / control / evaluation), patch size %u",
+                           prim, R.prog[0] ? R.prog[0]->serial : -1, R.prog[3] ? R.prog[3]->serial : -1, R.prog[4] ? R.prog[4]->serial : -1, R.patch);
+        else snprintf(msg, sizeof msg, "a draw with NVN primitive type %u", prim);
+        nvn_vk_missing(msg); return 0; }
     VkPrimitiveTopology vtopo = tess ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : (VkPrimitiveTopology)topo[prim];
     /* TEST ONLY: MR_VK_TESS_ALT=1 leaves the tessellated draws out on odd frames, =2 draws them there with a magenta fragment
      * stage (with MR_SHOT_BURST=<period>,2: pictures with and without / marked) */
@@ -6722,7 +6778,8 @@ static void vk_fence(void *arg) { SyncJob *j = arg; if (j->o->dead || !V.alive) 
 static void vk_sync_wait(void *arg) {
     SyncJob *j = arg;
     uint64_t want = (uint64_t)(uintptr_t)j->o->s;
-    if (!want || !V.alive) { j->result = 3; return; }       /* never fenced */
+    if (!V.alive) { j->result = 0; return; }                /* the shutdown at exit took the device: a game thread's wait during report_and_exit is not a failure */
+    if (!want) { j->result = 3; return; }                   /* never fenced */
     want--;
     gcp_settle_done();                             /* [moonriver] the game reads what GPU copies wrote once its fence is signalled */
     if (want <= R.done) { j->result = 0; return; }
@@ -6730,14 +6787,14 @@ static void vk_sync_wait(void *arg) {
         Slot *s = &R.slot[i];
         if (!s->pending || s->serial != want) continue;
         LONG64 tw0 = tk();
-        VkResult r = vkWaitForFences(V.device, 1, &s->fence, VK_TRUE, j->timeout);
+        VkResult r = ck_wait(s, j->timeout);
         if (g_tl_t0 && j->timeout && !j->flags) { LONG64 now = tk(); g_tl_sum[3]++; g_tl_sum[4] += now - tw0; g_tl_sum[5] += now - g_tl_t0; }
         if (r == VK_SUCCESS) { slot_wait(s); j->result = 1; cb_poll(); }      /* [Recomps#1] slot_wait: older slots and counter reports land first */ else j->result = r == VK_TIMEOUT ? 2 : 3;
         return;
     }
     j->result = 0;                                  /* its command buffer was reused: finished long ago */
 }
-static void vk_server_wait(void *arg) { SyncJob *j = arg; j->timeout = ~0ull; if (j->o->s) vk_sync_wait(j); j->result = j->o->s != NULL; }
+static void vk_server_wait(void *arg) { SyncJob *j = arg; j->timeout = ~0ull; if (!V.alive) { j->result = 1; return; } if (j->o->s) vk_sync_wait(j); j->result = j->o->s != NULL; }
 static void vk_sync_drop(void *arg) { SyncObj *o = arg; o->s = NULL; }
 static void vk_reset_status(void *arg) { *(int *)arg = 0; }       /* NVN_QUEUE_GET_ERROR_RESULT_GPU_NO_ERROR: a lost device ends the process with its own message */
 static void vk_no_grid(void *arg) { nvn_vk_missing("nvnMultisampleStateGetSampleLocationsGrid"); ((int *)arg)[0] = ((int *)arg)[1] = 1; }
@@ -8146,17 +8203,23 @@ static void frstat_report(void) {
                (long long)g_fu_fight_frames, (long long)g_fu_fight_slow, (long long)g_fu_frames, (long long)g_fu_total, (long long)g_fu_linked, (long long)g_fu_made, (long long)g_fu_newsig, (double)g_fu_tk * 1000.0 / (double)fq.QuadPart, (long long)g_fu_slow, (long long)g_fu_slow_tex);
     }
     if (g_pt_on > 0 && g_pt_frames) {             /* MR_VK_PASSTIME */
-        double tot = 0;
-        for (int k = 0; k < g_pt_nkind; k++) tot += g_pt_ns[k];
+        double tot = 0, cmp = 0;
+        for (int k = 0; k < g_pt_nkind; k++) { tot += g_pt_ns[k]; if (g_pt_kind[k].what == 1 && !g_pt_kind[k].cf) cmp += g_pt_ns[k]; }
         printf("nvn_vk_pass: %lld frames with fighters, %.2f ms of GPU time per frame in marked segments; per kind (in the order of first use):\n", (long long)g_pt_frames, tot / 1e6 / (double)g_pt_frames);
         for (int k = 0; k < g_pt_nkind; k++) {
             PtKind *q = &g_pt_kind[k];
             char name[160];
-            if (q->what == 1) snprintf(name, sizeof name, "compute dispatches");
+            if (q->what == 1 && q->cf) snprintf(name, sizeof name, "compute dispatches, kind 0x%x (0x118 FSR: nvn_vk_fsr.c)", q->cf);
+            else if (q->what == 1) snprintf(name, sizeof name, "compute program #%d", q->w);
             else if (q->what == 2) snprintf(name, sizeof name, "present blit to the window %dx%d (and what follows it)", q->w, q->h);
             else snprintf(name, sizeof name, "pass %dx%d, %d colour (format 0x%x)%s%s", q->w, q->h, q->ncol, q->cf, q->depth ? " + depth" : "", q->win ? ", WINDOW TEXTURE" : "");
             printf("nvn_vk_pass:   %6.3f ms per frame (%4.1f %%), %5.1f segments and %6.1f draws per frame: %s\n", g_pt_ns[k] / 1e6 / (double)g_pt_frames, tot > 0 ? 100.0 * g_pt_ns[k] / tot : 0.0, (double)g_pt_cnt[k] / (double)g_pt_frames, (double)g_pt_draws[k] / (double)g_pt_frames, name);
+            printf("nvn_vk_pass:     longest segment %.3f ms", g_pt_maxns[k] / 1e6);
+            if (g_pt_hbuf) printf("; in the %lld command buffers over %.0f ms: %.3f ms per such buffer", (long long)g_pt_hbuf, PT_HEAVY_MS, g_pt_hns[k] / 1e6 / (double)g_pt_hbuf);
+            printf("\n");
         }
+        if (g_pt_nkind == PT_KINDS) printf("nvn_vk_pass: (the table of %d kinds is full: any later kind is counted in the last line)\n", PT_KINDS);      /* pt_mark folds every later kind into the last one */
+        printf("nvn_vk_pass: the game's compute dispatches in all (without FSR): %.3f ms per frame\n", cmp / 1e6 / (double)g_pt_frames);
     }
 }
 static void vkd_shutdown(void) {
