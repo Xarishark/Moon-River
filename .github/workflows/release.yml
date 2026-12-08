@@ -3,7 +3,7 @@
 #   git tag v0.1.0 && git push origin v0.1.0     -> builds, then makes the v0.1.0 release with both archives attached
 #   Actions > Release > Run workflow, or a PR    -> builds only; the archives are kept as workflow artifacts
 #
-# The archive is this repository's source (scripts, runtime, lifter, launcher screens) with:
+# The archive is the part of this repository a player's PC reads (runtime, lifter tables, launcher screens; env TRIM) with:
 #   build/moon-river-launcher, libSDL3.so.0  the launcher and the SDL3 it was built with
 #   build/mrbuild                    the build tool (tools/mrbuild: no Python needed to build the game)
 #   prebuilt/                        the runtime, built here (libmoonriver.so, moon-river-game, libmr_glslang.so with a
@@ -41,6 +41,13 @@ permissions:
   contents: write
 
 env:
+  # what a player's folder does not need (the source is the release's "Source code" archive). runtime/ and
+  # games/bayonetta2/runtime and lifter stay whole: the prebuilt runtime is used only while its sources hash as built
+  # (mrbuild link.rs), and a Mac builds from them. Removed here and not by export-ignore, which would take them out of
+  # GitHub's source archives too
+  TRIM: >-
+    .github .claude .mcp.json .gitattributes .gitignore docs scripts tests tools games/bayonetta2/mrbuild
+    launcher/src launcher/CMakeLists.txt launcher/macos launcher/win32 launcher/linux launcher/README.md lifter/README.md
   SDL_TAG: release-3.4.18
   FFMPEG_TAG: n7.1.5
   GLSLANG_TAG: 16.6.0
@@ -199,7 +206,7 @@ jobs:
           name="${{ steps.version.outputs.name }}"
           mkdir -p "dist/$name/build" "dist/$name/deps" "dist/$name/licenses"
           git archive HEAD | tar -x -C "dist/$name"
-          rm -rf "dist/$name/.github"
+          (cd "dist/$name" && rm -rf $TRIM)
           test -f "dist/$name/recomplauncher.json"    # RecompLauncher reads it at the archive's top, beside moon-river-launcher
           cp build/moon-river-launcher "dist/$name/build/"
           cp tools/mrbuild/target/release/mrbuild "dist/$name/build/"
@@ -450,7 +457,7 @@ jobs:
           p="dist/$name"
           mkdir -p "$p/build" "$p/deps" "$p/licenses"
           git archive HEAD | tar -x -C "$p"
-          rm -rf "$p/.github"
+          (cd "$p" && rm -rf $TRIM)
           test -f "$p/recomplauncher.json"            # RecompLauncher reads it at the archive's top, beside moon-river-launcher.exe
           cp moon-river-launcher.exe "$p/"
           cp build/moon-river-launcher.exe "$RUNNER_TEMP/sdl3/bin/SDL3.dll" "$p/build/"
@@ -505,6 +512,7 @@ jobs:
           name="${{ steps.version.outputs.name }}"
           (cd dist && unzip -q "$name.zip")
           p="$PWD/dist/$name"
+          mkdir -p "$p/tools/mrbuild" && cp -r tools/mrbuild/testdata "$p/tools/mrbuild/"  # the smoke test's stand-in modules, not shipped
           "$p/build/mrbuild.exe" smoke --repo "$p" --prebuilt "$p/prebuilt" --lib "$p/build/SDL3.dll"
 
       - name: Release
@@ -554,7 +562,7 @@ jobs:
           name="${{ steps.version.outputs.name }}"
           mkdir -p "dist/$name/build" "dist/$name/licenses"
           git archive HEAD | tar -x -C "dist/$name"
-          rm -rf "dist/$name/.github"
+          (cd "dist/$name" && rm -rf $TRIM)
           cp build/moon-river-launcher tools/mrbuild/target/release/mrbuild "dist/$name/build/"
           cp -R "build/Moon River.app" "dist/$name/build/"
           cp build/launcher/_deps/rmlui-src/LICENSE.txt "dist/$name/licenses/RmlUi.txt"
@@ -567,6 +575,7 @@ jobs:
       - name: Smoke test of the link step
         run: |
           p="$PWD/dist/${{ steps.version.outputs.name }}"
+          mkdir -p "$p/tools/mrbuild" && cp -r tools/mrbuild/testdata "$p/tools/mrbuild/"  # the stand-in modules, not shipped (the archive is already made)
           "$p/build/mrbuild" smoke --repo "$p"
 
       - uses: actions/upload-artifact@v4

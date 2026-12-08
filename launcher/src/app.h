@@ -8,6 +8,7 @@
 #include <RmlUi/Core.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <memory>
@@ -19,8 +20,28 @@
 struct SlowSystem : SystemInterface_SDL
 {
 	double slow = 1;
-	explicit SlowSystem(SDL_Window* w) : SystemInterface_SDL(w) { if (const char* e = std::getenv("MR_SLOWMO")) slow = std::max(1.0, std::atof(e)); }
+	std::FILE* log_file = nullptr;     // launcher.log: RmlUi's warnings and errors go there too
+	std::string last_error;
+	explicit SlowSystem(SDL_Window* w, std::FILE* log = nullptr) : SystemInterface_SDL(w), log_file(log)
+	{
+		if (const char* e = std::getenv("MR_SLOWMO"))
+			slow = std::max(1.0, std::atof(e));
+	}
 	double GetElapsedTime() override { return SystemInterface_SDL::GetElapsedTime() / slow; }
+	bool LogMessage(Rml::Log::Type type, const Rml::String& message) override
+	{
+		if (type == Rml::Log::LT_ERROR || type == Rml::Log::LT_ASSERT || type == Rml::Log::LT_WARNING)
+		{
+			if (log_file)
+			{
+				std::fprintf(log_file, "rmlui [%s]: %s\n", type == Rml::Log::LT_WARNING ? "warn" : "error", message.c_str());
+				std::fflush(log_file);
+			}
+			if (type != Rml::Log::LT_WARNING)
+				last_error = message;
+		}
+		return SystemInterface_SDL::LogMessage(type, message);
+	}
 	// RmlUi's own drops a query (it rebuilds the path from the URL's parts); ui_render.cpp reads query parameters on gen: sources
 	void JoinPath(Rml::String& out, const Rml::String& document, const Rml::String& path) override
 	{
@@ -52,11 +73,16 @@ struct MenuRow {
 
 class App {
 public:
+	~App();
 	bool init(int argc, char** argv);
 	int run();
 
 private:
 	Paths paths;
+	std::FILE* log_file = nullptr;     // <logs>/launcher.log: this start's versions, drivers and why it stopped
+	std::string log_path;
+	bool gpu_claimed = false, rml_inited = false;   // how far init got: release_window undoes only that much
+	bool draw_err_logged = false;      // a failing frame is logged once, not every refresh
 	SDL_Window* window = nullptr;
 	SDL_GPUDevice* gpu = nullptr;
 	std::unique_ptr<UiRender> render;
@@ -145,6 +171,10 @@ private:
 	int update_seen = 0;               // the update's state and line as the title last showed them
 	Rml::String update_message;
 
+	void open_log();
+	void close_log();
+	void log_line(const char* fmt, ...);
+	void fail(const std::string& message);
 	bool create_window();
 	bool create_ui();
 	void bind_model();

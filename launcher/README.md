@@ -62,7 +62,8 @@ Windows clang + lld (`deps\llvm`). It needs only a Vulkan driver.
   `libmoonriver.so` is missing or fails to load, the launcher hides its window and runs `build/moon-river-game` instead.
   On Windows the game always runs that way, as `build\moon-river-game.exe` with its own window. Either way the game's
   output goes to `build/run/moon-river-game.log`, and the four runs before stay beside it as `moon-river-game.1.log` to
-  `.4.log`. With a data folder (`--data <folder>`, `MR_DATA`, or RecompLauncher's `RECOMPLAUNCHER_DATA`) the logs are
+  `.4.log`. Each start of the launcher also writes `launcher.log` (versions, drivers, why a start stopped) in the same
+  folder. With a data folder (`--data <folder>`, `MR_DATA`, or RecompLauncher's `RECOMPLAUNCHER_DATA`) the logs are
   in its `logs/`.
 - **Updates.** A release build (`MR_VERSION` `vX.Y.Z`) asks GitHub for the latest release at start and, if it is newer,
   shows a `vX.Y.Z is out` pill and offers `Update to vX.Y.Z` on the title menu. That downloads this platform's archive
@@ -78,7 +79,8 @@ Windows clang + lld (`deps\llvm`). It needs only a Vulkan driver.
 - **Input.** Mouse, keyboard (arrows, Enter, Escape) and controllers (d-pad or stick, A/Cross select, B/Circle back;
   left and right change a setting, LB/RB switch settings tabs).
 - **Test aids.** Environment variables: `MR_REPO`, `MR_SCREEN` (`title`, `setup`, `build`, `mods`, `settings`),
-  `MR_TAB` (`0..2`), `MR_BUILD_DEMO`, `MR_MOON_PHASE` (`0..1`), `MR_UPDATE_DEMO`, `MR_SLOWMO`, `MR_SHOT=<file.png>`.
+  `MR_TAB` (`0..2`), `MR_BUILD_DEMO`, `MR_MOON_PHASE` (`0..1`), `MR_UPDATE_DEMO`, `MR_SLOWMO`, `MR_SHOT=<file.png>`,
+  `MR_NO_DIALOG` (no message box on a failed start, Windows).
 
 Fonts in `ui/fonts` (Marcellus, Source Sans 3) are under the SIL Open Font License (the `OFL-*.txt` files next to
 them). The pictures in `ui/img` (`logo.png`, `icon.png`) are Moon River's own art, and the procedural textures (sky,
