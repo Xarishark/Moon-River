@@ -139,11 +139,22 @@ fn match_fsub(line: &str) -> Option<(u32, u32, u32)> {
     }
 }
 
-/// Match: `fcmp(c, (double)c->v[S].f[0], (double)0);` or `fcmpe(...)`
+/// A flag helper's call -> the rest of it: `name(c, ` with the flags on Ctx, `name_f(&fl, ` with them in the lifted
+/// function's locals (MRBUILD_NZCV_LOCAL, the default)
+fn flag_call<'a>(s: &'a str, name: &str) -> Option<&'a str> {
+    s.strip_prefix(&format!("{}(c, ", name)).or_else(|| s.strip_prefix(&format!("{}_f(&fl, ", name)))
+}
+
+/// A lifted call without the flags' write-back and reload around it (MRBUILD_NZCV_LOCAL)
+fn without_fl(s: &str) -> String {
+    s.replace("fl_out(c, &fl); ", "").replace(" fl_in(c, &fl);", "")
+}
+
+/// Match: `fcmp(c, (double)c->v[S].f[0], (double)0);` or `fcmpe(...)` (or the `_f(&fl, ` form, flag_call)
 fn match_fcmp0(line: &str, s: u32) -> bool {
     let Some(b) = body_of(line) else { return false };
-    b == format!("fcmp(c, (double)c->v[{}].f[0], (double)0);", s)
-        || b == format!("fcmpe(c, (double)c->v[{}].f[0], (double)0);", s)
+    let rest = format!("(double)c->v[{}].f[0], (double)0);", s);
+    ["fcmp", "fcmpe"].iter().any(|n| flag_call(b, n) == Some(rest.as_str()))
 }
 
 /// Match: `{  uint64_t a = c->x[BASE] + OFFULL; wrv(a, &c->v[S], 4);  }` -> (base, off)
@@ -172,10 +183,10 @@ fn match_ldx(line: &str, base: u32, off: u64, reg: u32) -> bool {
     body_of(line) == Some(format!("{{  uint64_t a = c->x[{}] + {}ULL; c->x[{}] = (uint64_t)(rd32(a));  }}", base, off, reg).as_str())
 }
 
-/// Match: `if (cond(c, 8)) goto L_...;` or `cond(c, 12)`
+/// Match: `if (cond(c, 8)) goto L_...;` or `cond(c, 12)` (or the `_f(&fl, ` form, flag_call)
 fn match_br_gt(line: &str) -> bool {
-    let Some(b) = body_of(line) else { return false };
-    (b.starts_with("if (cond(c, 8)) goto L_") || b.starts_with("if (cond(c, 12)) goto L_")) && b.ends_with(';')
+    let Some(r) = body_of(line).and_then(|b| b.strip_prefix("if (")).and_then(|b| flag_call(b, "cond")) else { return false };
+    (r.starts_with("8)) goto L_") || r.starts_with("12)) goto L_")) && r.ends_with(';')
 }
 
 /// Match: `c->x[R] = (uint32_t)(0x...ULL);` or `c->x[R] = (uint32_t)(0U | 0x...ULL);`
@@ -397,8 +408,10 @@ fn patch_int(lines: &mut [String], lo: usize, i: usize, key: u64) -> Result<(), 
                         }
                     }
                 }
-                if let Some(p) = line.find("adds32(c, (uint32_t)c->x[") {
-                    let r = &line[p + "adds32(c, (uint32_t)c->x[".len()..];
+                let adds = ["adds32(c, (uint32_t)c->x[", "adds32_f(&fl, (uint32_t)c->x["]
+                    .iter()
+                    .find_map(|pfx| line.find(pfx).map(|p| &line[p + pfx.len()..]));
+                if let Some(r) = adds {
                     if let Some((src, t)) = parse_u32_prefix(r) {
                         if t.starts_with(&format!("], ~(uint32_t){}ULL, 1)", imm)) {
                             return Some((src, imm, -1, "subs"));
@@ -1147,17 +1160,22 @@ const REBIND_SITES: &[(&str, &str, &str, &str, bool)] = &[
 ];
 
 fn patch_rebind_line(lab: &str, body: &str, hook: &str, after: bool, old: &str) -> Result<String, String> {
-    let orig = format!("L_{}: {}", lab, body);
-    let patched = if after {
-        format!("L_{}: {} {}   /* [rebind] */", lab, body, hook)
-    } else {
-        format!("L_{}: {} {}   /* [rebind] */", lab, hook, body)
+    let err = || format!("post_lift: unexpected rebind line at L_{}: {}", lab, old);
+    let rest = old.strip_prefix(&format!("L_{}: ", lab)).ok_or_else(err)?;
+    let stmt = match rest.strip_suffix("   /* [rebind] */") {
+        Some(r) if after => r.strip_suffix(&format!(" {}", hook)).ok_or_else(err)?,
+        Some(r) => r.strip_prefix(&format!("{} ", hook)).ok_or_else(err)?,
+        None => rest,
     };
-    if old == orig || old == patched {
-        Ok(patched)
-    } else {
-        Err(format!("post_lift: unexpected rebind line at L_{}: {}", lab, old))
+    // a call's statement also writes the flags back and reads them again when they are in locals
+    if without_fl(stmt) != body {
+        return Err(err());
     }
+    Ok(if after {
+        format!("L_{}: {} {}   /* [rebind] */", lab, stmt, hook)
+    } else {
+        format!("L_{}: {} {}   /* [rebind] */", lab, hook, stmt)
+    })
 }
 
 /// Live achievement evaluation sites (after save_obj state mutations):
@@ -1259,13 +1277,13 @@ fn patch_uw_line(lab: &str, old: &str) -> Result<String, String> {
             lab
         ))
     } else if lab == UW_FOV_PERSP_LAB {
-        if !old.contains("f_7100da309c(c);") {
+        let call = body_of(old).unwrap_or("");
+        let call = call.strip_suffix("   /* [uw_patch] */").and_then(|b| b.strip_prefix("recomps_vert_plus_fov(c, 0); ")).unwrap_or(call);
+        if without_fl(call) != "c->x[30] = 0x7100db6318ULL; f_7100da309c(c);" {
             return Err(format!("post_lift: unexpected Vert+ perspective line at {}: {}", lab, old));
         }
-        Ok(format!(
-            "L_{}: recomps_vert_plus_fov(c, 0); c->x[30] = 0x7100db6318ULL; f_7100da309c(c);   /* [uw_patch] */",
-            lab
-        ))
+        // the call as lifted (with the flags in locals it also writes them back and reads them again)
+        Ok(format!("L_{}: recomps_vert_plus_fov(c, 0); {}   /* [uw_patch] */", lab, call))
     } else if lab == UW_FOV_FRUST_LAB {
         if !old.contains("fnan32((float)0.5)") || !old.contains("c->v[1].f[0] = t") {
             return Err(format!("post_lift: unexpected Vert+ frustum line at {}: {}", lab, old));
@@ -1607,5 +1625,42 @@ mod tests {
             assert_eq!(patch_rebind_line(lab, body, hook, after, &out).unwrap(), out);
         }
         assert!(patch_rebind_line("7100bd1b14", "expected;", "hook();", false, "L_7100bd1b14: wrong;").is_err());
+    }
+
+    /// the lifter's text with the flags in the function's locals (MRBUILD_NZCV_LOCAL, the default)
+    #[test]
+    fn flags_in_locals_forms() {
+        assert!(match_br_gt("L_71006019c4: if (cond_f(&fl, 12)) goto L_71006019d0;"));
+        assert!(match_br_gt("L_71006019c4: if (cond(c, 8)) goto L_71006019d0;"));
+        assert!(!match_br_gt("L_71006019c4: if (cond_f(&fl, 0)) goto L_71006019d0;"));
+        assert!(match_fcmp0("L_7100c8fb84: fcmp_f(&fl, (double)c->v[0].f[0], (double)0);", 0));
+        assert!(!match_fcmp0("L_7100c8fb84: fcmp_f(&fl, (double)c->v[1].f[0], (double)0);", 0));
+
+        let call = "c->x[30] = 0x7100991b1cULL; fl_out(c, &fl); f_7100969c90(c); fl_in(c, &fl);";
+        let (_, lab, body, hook, after) = REBIND_SITES[0];
+        let out = patch_rebind_line(lab, body, hook, after, &format!("L_{}: {}", lab, call)).unwrap();
+        assert_eq!(out, format!("L_{}: {} recomps_rebind_pad(c);   /* [rebind] */", lab, call));
+        assert_eq!(patch_rebind_line(lab, body, hook, after, &out).unwrap(), out);
+
+        let persp_in = "L_7100db6314: c->x[30] = 0x7100db6318ULL; fl_out(c, &fl); f_7100da309c(c); fl_in(c, &fl);";
+        let persp_out = patch_uw_line(UW_FOV_PERSP_LAB, persp_in).unwrap();
+        assert_eq!(
+            persp_out,
+            "L_7100db6314: recomps_vert_plus_fov(c, 0); c->x[30] = 0x7100db6318ULL; fl_out(c, &fl); f_7100da309c(c); fl_in(c, &fl);   /* [uw_patch] */"
+        );
+        assert_eq!(patch_uw_line(UW_FOV_PERSP_LAB, &persp_out).unwrap(), persp_out);
+
+        let mut lines: Vec<String> = vec![
+            "void f_7100c8fa98(Ctx *c) {",
+            "L_7100c8fa00: {  uint64_t a = c->x[19] + 8ULL; c->x[8] = (uint64_t)(rd32(a));  }",
+            "L_7100c8fa04: c->x[8] = (uint32_t)(adds32_f(&fl, (uint32_t)c->x[8], ~(uint32_t)1ULL, 1));",
+            "L_7100c8fa08: {  uint64_t a = c->x[19] + 8ULL; wr32(a, (uint32_t)c->x[8]);  }",
+            "}",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        patch_int(&mut lines, 0, 3, 0x7100c8fa08).unwrap();
+        assert!(lines[2].contains("adds32_f(&fl, (uint32_t)c->x[8], ~(uint32_t)recomps_fps_ci(c, 0x7100c8fa08ULL, c->x[19] + 8ULL, (uint32_t)c->x[8], 1, -1), 1)"));
     }
 }
