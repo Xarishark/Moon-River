@@ -265,6 +265,15 @@
       "defaults": { "deband": "on" }
     },
     {
+      "id": "ambient_occlusion", "label": "Ambient occlusion", "group": "Graphics",
+      "help": "Soft shadows where surfaces meet. Costs some GPU time.",
+      "choices": [
+        { "label": "Off", "set": { "ambient_occlusion": "off" } },
+        { "label": "On", "set": { "ambient_occlusion": "on" } }
+      ],
+      "defaults": { "ambient_occlusion": "off" }
+    },
+    {
       "id": "hdr", "label": "HDR", "group": "Graphics",
       "help": "Auto follows the desktop's HDR, and the scene's lights go above white.",
       "choices": [

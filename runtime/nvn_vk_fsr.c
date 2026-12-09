@@ -250,7 +250,7 @@ static struct {
     FsrConst k; uint32_t res_index; int fresh;    /* fresh: resources just made: clear them, reset */
     double prev_vp[16]; float prev_fwd[3], prev_pos[3]; int have_prev;
     double clip_to_prev[16], proj[16];             /* this frame's M (previous VP x inverse(VP)) and projection, both without jitter, row major for column vectors: frame generation's camera (nvn_vk_fg.c) */
-    LONG64 frame, ran, depth_frame, cam_frame; LONG64 t_last;
+    LONG64 frame, ran, depth_frame, cam_frame, ao_frame; LONG64 t_last;      /* ao_frame: the frame of the last AO pass (nvn_vk_ao.c) */
     Tex *depth; float c3[64]; int cam_jit;           /* cam_jit: the c3 kept this frame carries our jitter ([1][2] != 0: Halton(k, 3) - 0.5 never is) */
     VkImageView col_view, depth_view; VkImageLayout col_layout, depth_layout;
     LONG64 runs, resets;
@@ -265,6 +265,7 @@ static int dlss_run(VTex *vc, VTex *vd, int w, int h, int uw, int uh, int reset)
 static int fsr4_run(VTex *vc, VTex *vd, int w, int h, int uw, int uh, int reset); static void fsr4_present(void); static void fsr4_shutdown(void);      /* nvn_vk_fsr4.c */
 static int xess_run(VTex *vc, VTex *vd, int w, int h, int uw, int uh, int reset); static void xess_present(void); static void xess_shutdown(void);      /* nvn_vk_xess.c */
 static void fg_scene(VTex *vd, int w, int h, int reset); static void fg_shutdown(void);      /* nvn_vk_fg.c (issue 119) */
+static int ao_want(void); static void ao_run(Tex *col, Tex *depth, int mode); static void ao_shutdown(void);      /* nvn_vk_ao.c (issue #90) */
 static float fsr_ratio(int mode) {
     static const float k[6] = {1.0f, 1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
     if (mode > 5) mode = (mode - 1) % 5 + 1;        /* [moonriver] issue 190: dlaa .. dlss_ultra_performance (6 .. 10), fsr4 .. fsr4_ultra_performance (11 .. 15) and xess .. xess_ultra_performance (16 .. 20) draw at the scale of the FSR 3.1 mode of the same rank, which runs in their place where they cannot */
@@ -811,14 +812,26 @@ static int fsr_reads(VStage *fs, Tex *want) {      /* the fragment stage samples
     return 0;
 }
 
+/* [moonriver] issue #90: a draw of the opaque scene (AO waits for the first that is not): depth tested, and EQUAL (on the
+ * pre-pass's depth) or depth-writing without a real RGB blend (ONE, ZERO counts as none). Read in DLD logs of Chapter IX
+ * (frames 2200 .. 4200): the scene opens with EQUAL draws that blend, so neither "the first blended draw" nor "the first
+ * draw without depth writes" would do; the first draw this calls not opaque was always the far background layer that
+ * follows the last opaque draw, and no opaque draw came after it. */
+static int ao_opaque(void) {
+    unsigned f = (unsigned)(R.ds >> 4) & 15;
+    if (!(R.ds & 1)) return 0;
+    if (f == 3) return 1;
+    return (R.ds >> 1 & 1) && (!(R.blend_on & 1) || (R.blend[0][0] == 2 && R.blend[0][1] == 1));
+}
 /* nvn_vk_draw.c draw_prepare, before its textures: notes the scene's draws (depth and camera), runs FSR at the first draw that
  * reads the finished scene (the first bloom downsample, or the tonemap) */
 static void fsr_draw(VStage *fs) {
     int jit = 0;
     Tex *c = R.ncol ? R.col[0].tex : NULL, *d = R.depth.tex;
-    if (!fsr_want()) goto out;
+    int fsr = fsr_want(), ao = ao_want();      /* issue #90: the scene is tracked for AO too (the jitter and the steps after it stay FSR's) */
+    if (!fsr && !ao) goto out;
     /* [issue 42] the jitter: every draw into the scene's depth (last frame's) at its size, with no colour (the pre-pass) or a colour of the scene's kind */
-    if (d && d == F.depth && F.depth_frame >= F.frame - 1 && !d->dead && F.ran == F.frame - 1 && (g_fsr_jit[0] != 0.0f || g_fsr_jit[1] != 0.0f) &&
+    if (fsr && d && d == F.depth && F.depth_frame >= F.frame - 1 && !d->dead && F.ran == F.frame - 1 && (g_fsr_jit[0] != 0.0f || g_fsr_jit[1] != 0.0f) &&
         (!c || (!c->dead && c->vk && c->b.width == d->b.width && c->b.height == d->b.height && fsr_scene_fmt(c->vk) && !wintex_is(c)))) { jit = 1; F.jit_frame = F.frame; }
     if (c && d && !c->dead && !d->dead && c->vk && d->vk && c->b.width == d->b.width && c->b.height == d->b.height && c->b.width >= 640 && !wintex_is(c)) {
         VTex *vc = c->vk, *vd = d->vk;
@@ -839,9 +852,14 @@ static void fsr_draw(VStage *fs) {
                 if (q[28] == 0.0f && q[29] == 0.0f && q[30] < -0.5f && q[31] == 0.0f && q[44] * q[44] + q[45] * q[45] + q[46] * q[46] > 0.25f &&      /* [issue 42] and a view-projection with a perspective row: late draws of a frame bind a camera whose rows 32 .. 47 end in 0, 0, 0, 1 */
                     (F.cam_frame != F.frame || (jt && !F.cam_jit))) {      /* the frame's first: the scene's own */ memcpy(F.c3, q, sizeof F.c3); F.cam_frame = F.frame; F.cam_jit = jt; break; }
             }
+            if (ao && F.ao_frame != F.frame && F.cam_frame == F.frame && c == F.scene && !ao_opaque()) ao_run(c, d, ao);      /* issue #90: the opaque scene is finished */
             goto out;
         }
     }
+    /* issue #90: no draw of the scene came that was not opaque: AO before the first draw that reads the finished scene (and before FSR) */
+    if (ao && F.ao_frame != F.frame && fs && c && !c->dead && c != F.scene && F.scene && F.depth && F.depth_frame == F.frame && F.cam_frame == F.frame &&
+        !F.depth->dead && !F.scene->dead && (wintex_is(c) || c->b.width != F.scene->b.width || c->b.height != F.scene->b.height) && fsr_reads(fs, F.scene)) ao_run(F.scene, F.depth, ao);      /* (a target of the scene's size: a copy in the middle of the scene, as FSR's below) */
+    if (!fsr) goto out;
     /* the first draw that reads the finished scene into another target: a smaller one (the bloom's first downsample) or the
      * window texture (the composite). A target of the scene's own size is left alone: a copy made in the middle of the scene. */
     if (fs && c && !c->dead && F.ran != F.frame && F.scene && F.depth && F.depth_frame == F.frame && F.cam_frame == F.frame && !F.depth->dead && !F.scene->dead && c != F.scene &&
@@ -1175,7 +1193,7 @@ static void fsr_mv_dump(Tex *depth, VTex *vd, int w, int h) {
 static void fsr_mv_streams(int from_cb, VStage *vs) { if (g_mvlog.on > 0 && !R.ncol && fsr_scene_depth()) { g_mvlog.cb_draws += from_cb != 0; g_mvlog.ssbo_draws += vs->ssbos != 0; } }
 /* nvn_vk_draw.c, at shutdown (the GPU is idle; the images went with the others) */
 static void fsr_shutdown(void) {
-    fg_shutdown(); dlss_shutdown(); fsr4_shutdown(); xess_shutdown();
+    fg_shutdown(); dlss_shutdown(); fsr4_shutdown(); xess_shutdown(); ao_shutdown();
     for (int i = 0; i < 2; i++) { free(g_mvf[i].e); free(g_mvf[i].d); }
     memset(g_mvf, 0, sizeof g_mvf);
     if (g_mvj_thread) {                            /* the pipeline thread first: it uses the device */

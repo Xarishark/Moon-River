@@ -196,6 +196,11 @@ int main(int argc, char **argv) {
     change(shr, 1, 0); assert(gfx_options()->shadow_scale == 2.0f && row_restart(shr));
     change(shr, 1, 0); assert(gfx_options()->shadow_scale == 4.0f && row_restart(shr));
     set_value(shr, 0); assert(gfx_options()->shadow_scale == 1.0f && !row_restart(shr));
+    /* ambient_occlusion (issue #90): off / on, applies live (gfx_option_set's copy into the running options) */
+    int aor = row_of("ambient_occlusion");
+    assert(aor >= 0 && row_count(aor) == 2 && gfx_options()->ambient_occlusion == 0 && !row_restart(aor));
+    change(aor, 1, 0); assert(gfx_options()->ambient_occlusion == 1 && !row_restart(aor) && gfx_ini_get("ambient_occlusion", buf, sizeof buf) && !strcmp(buf, "on"));
+    set_value(aor, 0); assert(gfx_options()->ambient_occlusion == 0);
     /* hud_area: live toggle between Centered (16:9) and Full screen */
     int hdr_row = row_of("hud_area");
     assert(hdr_row >= 0 && !strcmp(k_rows[hdr_row].val[g_cur[hdr_row]], "screen") && gfx_options()->hud_centre == 0 && !row_restart(hdr_row));

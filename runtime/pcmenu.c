@@ -136,6 +136,8 @@ static const Row k_rows[] = {
      {"on", "off"}, {"On", "Off"}, 0},
     {"deband", "Debanding", "Smooths the blocky color bands of dark skies, fog and glows. Edges and texture are kept. Off shows the picture exactly as the game draws it. Applies live.", "MR_DEBAND", "on", A_LIVE, 0,
      {"on", "off"}, {"On", "Off"}, 0},
+    {"ambient_occlusion", "Ambient occlusion", "Soft shadows where surfaces meet: corners, creases and the ground under characters, worked out from the scene's depth (the game has none of its own). Costs some GPU time. Applies live.", "MR_AO", "off", A_LIVE, 0,
+     {"off", "on"}, {"Off", "On"}, 0},
     {"hdr", "HDR", "Auto: HDR output while the desktop's HDR is on for this monitor. The scene's lights go above white, up to HDR peak; menus and the HUD stay at white.", NULL, "auto", A_LIVE, 0,
      {"auto", "off", "on"}, {"Auto", "Off", "On"}, 0},
     {"hdr_format", "HDR format", "HDR10: 10 bits a colour, PQ, BT.2020 (what HDR monitors take). scRGB: 16-bit floating point, linear, where the display driver offers it.", NULL, "hdr10", A_LIVE, 0,

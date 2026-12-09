@@ -29,6 +29,7 @@ typedef struct {
     int model_lod_high;     /* [moonriver] model_lod = game (0) | highest (1); game_shim_eh.c h_model_lod through MR_MODEL_LOD */
     int no_film_grain;      /* [moonriver] film_grain = on (the game's own) | off; nvn_vk_m4.c stage_fx */
     int no_deband;          /* [moonriver] issue #74: deband = on (default) | off; nvn_vk_draw.c deband_want (env MR_DEBAND wins) */
+    int ambient_occlusion;  /* [moonriver] issue #90: ambient_occlusion = off (0, default) | on (1); nvn_vk_ao.c ao_want (env MR_AO wins) */
     float aspect_ratio;     /* [moonriver] aspect_ratio = 16:9 (0: the game's own) | auto (-1: the window's shape, gfx_aspect_window) | <w>:<h>: the shape of the game's screen, at the next start; handed on as
                              * RECOMPS_ASPECT (game_shim_eh.c, r2_imports.c, nvn_vk_draw.c rs_xstretch), which wins when set */
     int hud_centre;         /* [moonriver] hud_area = screen (0: wider than 16:9 the HUD's corners go to the screen's edges) | 16:9 (1: kept in the middle);
