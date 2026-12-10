@@ -7,6 +7,7 @@ pub mod container;
 pub mod crypto;
 pub mod keys;
 pub mod nca;
+pub mod nup;
 pub mod storage;
 
 use crate::game::{DISPLAY_NAME, EXEFS, TITLE_BASE_ID, TITLE_MASK, TITLE_UPDATE_ID, UPDATE_LABEL};
@@ -37,12 +38,35 @@ pub fn is_compressed_package(path: &Path) -> bool {
 pub enum DumpSource {
     ExtractedDir,
     Packages(Vec<PathBuf>),
+    /// the game's `.nup`, and the update's `.nup` when one was given: unencrypted, no keys (nup.rs)
+    Nup(Vec<PathBuf>),
 }
 
 /// Resolve user-supplied dump + optional update paths into either an extracted folder or a list of `.nsp`/`.xci` files.
 pub fn classify_dump(dump: &Path, update: Option<&Path>) -> Result<DumpSource, String> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut compressed: Vec<String> = Vec::new();
+
+    let upd_nup = update.filter(|u| nup::is_nup_file(u));
+    if dump.is_file() && nup::is_nup_file(dump) {
+        let mut v = vec![dump.to_path_buf()];
+        if let Some(upd) = update {
+            if upd_nup.is_none() || !upd.is_file() {
+                return Err(format!(
+                    "--update {}: with a .nup game, give the update as a .nup too (an NSP/XCI update needs the base game's NSP/XCI)",
+                    upd.display()
+                ));
+            }
+            v.push(upd.to_path_buf());
+        }
+        return Ok(DumpSource::Nup(v));
+    }
+    if let Some(upd) = upd_nup {
+        return Err(format!(
+            "--update {}: a .nup update goes with the game as a .nup; with an NSP/XCI or a folder, give the update as an NSP/XCI",
+            upd.display()
+        ));
+    }
 
     if dump.is_file() {
         if is_compressed_package(dump) {
@@ -53,7 +77,7 @@ pub fn classify_dump(dump: &Path, update: Option<&Path>) -> Result<DumpSource, S
         }
         if !is_package_file(dump) {
             return Err(format!(
-                "{}: expected an extracted dump folder or a Switch .nsp / .xci file",
+                "{}: expected an extracted dump folder, a .nup, or a Switch .nsp / .xci file",
                 dump.display()
             ));
         }
@@ -417,6 +441,9 @@ pub fn main_extract(args: &[String], repo: &Path) -> Result<(), String> {
             }
             DumpSource::ExtractedDir => {
                 return Err(format!("{}: no .nsp or .xci files found", p.display()));
+            }
+            DumpSource::Nup(_) => {
+                return Err(format!("{}: a .nup is not encrypted: `mrbuild setup --dump` reads it as it is", p.display()));
             }
         }
     }
