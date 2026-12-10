@@ -56,6 +56,7 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
 ## Requirements
 
 - A legitimate dump of **Bayonetta 2** (Nintendo Switch, v1.2 / update v131072), either:
+  - **A `.nup` package** made from your own dump with the [NUP tool](https://github.com/a55uka/nup), holding the base game and Update 1.2 (or a second `.nup` with Update 1.2, passed with `--update`). It is unencrypted, so no `prod.keys` or `title.keys` are needed.
   - **NSP / XCI files** dumped from your own console (your base game `.nsp`/`.xci` + Update 1.2 `.nsp`, or a merged `.xci`/`.nsp`, or a folder holding both) together with your own `prod.keys` (auto-detected beside the packages or in `~/.switch/prod.keys`, or passed with `--keys`), and for packages with a console-personalized ticket your `title.keys` (beside `prod.keys`, or passed with `--title-keys`). Moon River extracts everything locally and ships no keys or game data.
   - **An extracted dump folder** containing `exefs/` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`, …) and `romfs/`.
 - **Build tools**: Rust (`cargo`), `clang` + `lld` (LLVM 19+), `cmake` + `ninja` (for the launcher).

@@ -22,7 +22,7 @@ and the link step splits the runtime from the player's tables (below).
 
 ```
 cargo build --release --manifest-path tools/mrbuild/Cargo.toml
-tools/mrbuild/target/release/mrbuild setup --dump <folder|.nsp|.xci> [--update <.nsp|.xci>] [--keys <prod.keys>]
+tools/mrbuild/target/release/mrbuild setup --dump <folder|.nup|.nsp|.xci> [--update <.nup|.nsp|.xci>] [--keys <prod.keys>]
                                            [--title-keys <title.keys>] [--jobs N] [--only <step> | --from <step>] [--status]
                                            [--accept-modified] [--move-dump] [--mods <folder>] [--llvm <folder>]
 ```
@@ -37,7 +37,8 @@ where it was never built, the launcher says to run the `cargo build` line above.
 
 ## Steps
 
-Your dump can be either your own Switch **NSP / XCI** packages (base + Update 1.2, a merged XCI/NSP, or a folder holding
+Your dump can be a **.nup** package made from your own dump (the base game with Update 1.2, or Update 1.2 in a second
+`.nup` passed with `--update`; unencrypted, so no keys are read; `src/switch/nup.rs`), your own Switch **NSP / XCI** packages (base + Update 1.2, a merged XCI/NSP, or a folder holding
 both) together with your own console `prod.keys` (`src/switch/`; no keys or game data are ever shipped), or an already-extracted
 folder holding `exefs/` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`, plain NSO files) and `romfs/`. Every step derives its
 files from the dump into `targets/` and `build/` (both ignored by git; never upload them). A finished step is skipped;
@@ -47,7 +48,7 @@ files from the dump into `targets/` and `build/` (both ignored by git; never upl
 |---|---|
 | deps | the compiler (`deps/llvm` or the system's clang and lld) and, when the runtime is not prebuilt, its libraries (always runs) |
 | verify | the dump is the exact version this port handles (SHA-256, NSO build ID, RomFS manifest; `src/setup.rs`); explains a mismatch |
-| convert | extracts ExeFS (`targets/exefs`) and RomFS (`targets/romfs`) when given NSP/XCI, or places an extracted folder into `targets/`; converts `main`, `sdk`, `subsdk0` (NSO) -> `targets/exefs/*.elf` (LZ4, segment hashes checked) |
+| convert | extracts ExeFS (`targets/exefs`) and RomFS (`targets/romfs`) when given a .nup or NSP/XCI, or places an extracted folder into `targets/`; converts `main`, `sdk`, `subsdk0` (NSO) -> `targets/exefs/*.elf` (LZ4, segment hashes checked) |
 | mods | optional: code mods (`*.pchtxt`, `*.ips`) patched into `targets/exefs/main.elf` ("Mods" below; always runs, to notice a changed mods folder) |
 | tables | `runtime/gen/` from your sdk and main (layout, imports, lifted SDK functions, SDK constants), plus the copies of `runtime/gen_static/` |
 | lift | your main.elf -> `build/gen_eh` (C) |
