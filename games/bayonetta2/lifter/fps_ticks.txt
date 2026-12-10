@@ -53,6 +53,10 @@
 7100b09058 L_7100b093e4 f1   combo row 1: +244 timer, the same
 7100b09058 L_7100b09418 f1   combo row 2: +300 timer, the same; the combo ends when no row and no list entry is left
 7100b610f8 L_7100b61124 int  global countdown, tested
+# issue #92: the Umbran Climax drain of the magic gauge. f_7100d91b30 (the player's status, once per pass from
+# f_710003a050) adds k x -0.65 to the gauge (+0xa4ec per player) while the state at +0xa504 is 2, k a constant of the
+# running action (1.0 for most), until it meets the floor at +0xa4f4: per pass, so twice as fast at 120 fps.
+7100d91b30 L_7100d91ec0 fs    magic gauge +0xa4ec: the Umbran Climax drain (k x -0.65 per pass)
 
 # finding 139: timers that count once per pass, but only for a while after an event (a hit, a press, a state change);
 # the census filed them as "contradicted" or never ran them (the review of its sites, notes/fps-research.md section 13)

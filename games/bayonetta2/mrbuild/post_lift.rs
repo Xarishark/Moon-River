@@ -1498,6 +1498,19 @@ mod tests {
         patch_fs(&mut lines, 0, 7, 6, 0x7100c8fb88, false, None, None).unwrap();
         assert!(lines[4].contains("(c->v[1].f[0] * recomps_fps_fs(c, 0x7100c8fb88ULL, c->x[19] + 400ULL))"));
 
+        // Umbran Climax magic drain (issue #92): the step is computed after the field is loaded
+        let mut drain: Vec<String> = vec![
+            "void f_7100d91b30(Ctx *c) {",
+            "L_7100d91eb0: c->x[9] = (uint64_t)(c->x[10] + c->x[9]);",
+            "L_7100d91eb4: {  uint64_t a = c->x[9] + 0ULL; c->v[1] = rdv(a, 4);  }",
+            "L_7100d91eb8: { float t = fnan32(c->v[8].f[0] * c->v[0].f[0]); vzero(&c->v[0]); c->v[0].f[0] = t; }",
+            "L_7100d91ebc: { float t = fnan32(c->v[1].f[0] + c->v[0].f[0]); vzero(&c->v[1]); c->v[1].f[0] = t; }",
+            "L_7100d91ec0: {  uint64_t a = c->x[9] + 0ULL; wrv(a, &c->v[1], 4);  }",
+            "}",
+        ].into_iter().map(String::from).collect();
+        patch_fs(&mut drain, 0, 6, 5, 0x7100d91ec0, false, None, None).unwrap();
+        assert!(drain[4].contains("fnan32(c->v[1].f[0] + (c->v[0].f[0] * recomps_fps_fs(c, 0x7100d91ec0ULL, c->x[9] + 0ULL)))"));
+
         // Op-labeled wrap animation with csel before store (Chapter Select Card bobbing f_7100601964 pattern)
         let mut card: Vec<String> = vec![
             "void f_7100601964(Ctx *c) {",
