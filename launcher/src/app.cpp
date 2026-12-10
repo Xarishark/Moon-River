@@ -295,7 +295,7 @@ bool is_pkg_path(const std::string& p)
 	std::string ext = p.substr(p.size() - 4);
 	for (char& c : ext)
 		c = char(std::tolower(static_cast<unsigned char>(c)));
-	return ext == ".nsp" || ext == ".xci";
+	return ext == ".nup" || ext == ".nsp" || ext == ".xci";
 }
 
 std::string format_threads_and_space(const std::string& dir)
@@ -1954,7 +1954,7 @@ void App::browse(int target)
 		return;
 	}
 	static const SDL_DialogFileFilter pkg_filters[] = {
-		{"Switch packages (NSP, XCI)", "nsp;xci"},
+		{"Switch packages (NUP, NSP, XCI)", "nup;nsp;xci"},
 		{"All files", "*"},
 	};
 	static const SDL_DialogFileFilter key_filters[] = {
@@ -2016,7 +2016,7 @@ void App::check_dump()
 	{
 		if (dump.empty())
 		{
-			checks = {{dump_mode == 1 ? "Choose your base NSP or XCI file first" : "Choose the folder of your dump first", "", "fail"}};
+			checks = {{dump_mode == 1 ? "Choose your .nup, or your base NSP or XCI file, first" : "Choose the folder of your dump first", "", "fail"}};
 			model.DirtyVariable("checks");
 		}
 		return;

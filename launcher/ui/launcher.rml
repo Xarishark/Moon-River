@@ -53,33 +53,33 @@
 		</div>
 		<div class="stabs">
 			<img class="gl tab-gl" data-attr-src="glyph_tab_l" data-event-click="dump_mode(dump_mode == 0 ? 1 : 0)"/>
-			<div class="t" data-class-on="dump_mode == 1" data-event-click="dump_mode(1)">NSP / XCI</div>
+			<div class="t" data-class-on="dump_mode == 1" data-event-click="dump_mode(1)">NUP / NSP / XCI</div>
 			<div class="t" data-class-on="dump_mode == 0" data-event-click="dump_mode(0)">Extracted folder</div>
 			<img class="gl tab-gl" data-attr-src="glyph_tab_r" data-event-click="dump_mode(dump_mode == 0 ? 1 : 0)"/>
 		</div>
 		<div class="lead">
 			<h2>Point the launcher at your copy of the game</h2>
-			<p data-if="dump_mode == 1">Select your own <em>NSP</em> or <em>XCI</em> files and <em>prod.keys</em> from your Nintendo Switch copy of Bayonetta 2 (version 1.2). Everything is extracted locally.</p>
+			<p data-if="dump_mode == 1">Select your own <em>.nup</em> (no keys needed), or <em>NSP</em> or <em>XCI</em> files and <em>prod.keys</em>, from your Nintendo Switch copy of Bayonetta 2 (version 1.2). Everything is extracted locally.</p>
 			<p data-if="dump_mode == 0">Select a folder holding <em>exefs</em> and <em>romfs</em> extracted from your own Nintendo Switch copy of Bayonetta 2 (version 1.2).</p>
 			<p>Nothing is downloaded or sent anywhere. You do this once, and updates rebuild only what changed.</p>
 		</div>
 		<div class="col setup-col">
 			<div class="fld" data-if="dump_mode == 1">
-				<div class="fld-label">Base game (NSP / XCI, or merged)</div>
+				<div class="fld-label">Base game (NUP / NSP / XCI, or merged)</div>
 				<div class="fld-row">
 					<input type="text" class="inp autofocus" data-value="dump"/>
 					<div class="btn" data-event-click="browse(0)"><span>Browse</span></div>
 				</div>
 			</div>
 			<div class="fld" data-if="dump_mode == 1">
-				<div class="fld-label">Update 1.2 (NSP, optional if merged)</div>
+				<div class="fld-label">Update 1.2 (NUP / NSP, optional if merged)</div>
 				<div class="fld-row">
 					<input type="text" class="inp" data-value="update_pkg"/>
 					<div class="btn" data-event-click="browse(1)"><span>Browse</span></div>
 				</div>
 			</div>
 			<div class="fld" data-if="dump_mode == 1">
-				<div class="fld-label">Console keys (prod.keys)</div>
+				<div class="fld-label">Console keys (prod.keys, not needed for a .nup)</div>
 				<div class="fld-row">
 					<input type="text" class="inp" data-value="prod_keys"/>
 					<div class="btn" data-event-click="browse(2)"><span>Browse</span></div>
