@@ -142,20 +142,22 @@ static int g_vk_missing_warn = -1;
 
 static const char *vk_result_name(VkResult r) {
     static char buf[32];
-    switch (r) {
+    switch ((int)r) {                                   /* int: case -368 (cpf_make) is not a VkResult */
     case VK_SUCCESS: return "VK_SUCCESS"; case VK_NOT_READY: return "VK_NOT_READY"; case VK_TIMEOUT: return "VK_TIMEOUT"; case VK_INCOMPLETE: return "VK_INCOMPLETE";
     case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR"; case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR"; case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
     case -1: return "VK_ERROR_OUT_OF_HOST_MEMORY"; case -2: return "VK_ERROR_OUT_OF_DEVICE_MEMORY"; case -3: return "VK_ERROR_INITIALIZATION_FAILED"; case -4: return "VK_ERROR_DEVICE_LOST";
     case -6: return "VK_ERROR_LAYER_NOT_PRESENT"; case -7: return "VK_ERROR_EXTENSION_NOT_PRESENT"; case -8: return "VK_ERROR_FEATURE_NOT_PRESENT"; case -9: return "VK_ERROR_INCOMPATIBLE_DRIVER";
+    case -368: return "a fault inside the driver, in this run or an earlier one (issue 368, nvn_vk_m4.c cpf_make)";
     }
     snprintf(buf, sizeof buf, "VkResult %d", (int)r);
     return buf;
 }
 static void ckpt_dump(void);                       /* nvn_vk_draw.c, issue 26: MR_VK_CHECKPOINTS */
 static void fault_dump(void);                      /* nvn_vk_draw.c, issue 140: VK_EXT_device_fault */
+static void bc_dump(void);                         /* nvn_vk_draw.c, issue 398: MR_VK_BREADCRUMB */
 static void vk_fatal(const char *what, VkResult r) {
     printf("nvn_vk: %s failed: %s\n", what, vk_result_name(r));
-    if (r == VK_ERROR_DEVICE_LOST) { fault_dump(); ckpt_dump(); }
+    if (r == VK_ERROR_DEVICE_LOST) { fault_dump(); ckpt_dump(); bc_dump(); }
     fflush(stdout);
     ExitProcess(5);
 }
