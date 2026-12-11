@@ -510,7 +510,7 @@ jobs:
         shell: bash
         run: |
           name="${{ steps.version.outputs.name }}"
-          (cd dist && unzip -q "$name.zip")
+          (cd dist && 7z x -y -bso0 -bsp0 "$name.zip")  # 7-Zip is on every Windows image, unzip is not always
           p="$PWD/dist/$name"
           mkdir -p "$p/tools/mrbuild" && cp -r tools/mrbuild/testdata "$p/tools/mrbuild/"  # the smoke test's stand-in modules, not shipped
           "$p/build/mrbuild.exe" smoke --repo "$p" --prebuilt "$p/prebuilt" --lib "$p/build/SDL3.dll"
